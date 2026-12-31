@@ -194,7 +194,7 @@ function cards(data, res) {
     if (!out.length) { c.append(el("p", "Noch zu wenige Ablesungen.", "meta")); return c; }
     const last = out[out.length - 1], big = el("div", (m.bestand ? fmt(res[i].stand, 0) : auto(last.proTag)) + " ", "big");
     big.append(el("small", m.bestand ? `${m.einheit} in allen Tanks` : `${m.einheit} pro Tag`)); c.append(big);
-    c.append(el("div", (m.bestand ? `Verbrauch geglättet: ${auto(last.proTag)} ${m.einheit} pro Tag, ` : "") + `${kurz(last.von)} bis ${kurz(last.bis)}` + (out.length > 1 ? `, davor ${auto(out[out.length - 2].proTag)}` : ""), "meta"));
+    c.append(el("div", (m.bestand ? `Verbrauch geglättet: ${auto(last.proTag)} ${m.einheit} pro Tag, ` : "") + `${kurz(last.von)} bis ${kurz(last.bis)}`, "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr)}` : ""), "meta"));
     c.append(chart(m, out, t0, t1));
