@@ -62,6 +62,8 @@ th:first-child,td:first-child{text-align:left}
 // Zeiträume, die vor diesem Tag beginnen, sind nur bedingt mit den späteren vergleichbar.
 const VERGLEICHBAR_AB = +new Date(2026, 10, 8), BEDINGT = "nur bedingt vergleichbar";
 const bedingt = p => p.von < VERGLEICHBAR_AB;
+// Bei den Monatswerten zählt der November 2026 schon voll.
+const monatBedingt = m => m.von < +new Date(2026, 10, 1);
 // Euro je Monat und Euro je kWh
 const STROMTARIF = {grundpreis: 13.90, arbeitspreis: 0.309, einspeisung: 0.0803};
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
@@ -278,8 +280,8 @@ async function startMonths() {
       if (z.kosten != null) zeile(`Stromkosten: ${euro(z.kosten)} mit ${z.bis ? "anteiligem " : ""}Grundpreis, abzüglich Einspeisevergütung`);
       if (z.gespart != null) zeile(`Eigener Solarstrom: ${fmt(z.solar, 1)} kWh für 0 €, hat rechnerisch ${euro(z.gespart)} Netzbezug gespart`);
       for (const q of TEILE) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
-      c.append(leg, monthChart(vb, TEILE, "Hausverbrauch in kWh je Monat", bedingt, (m, q) =>
-        [`Hausverbrauch ${fmt(m.haus, 1)} kWh`, ...(q.key === "solar" && m.gespart != null ? [`0 € Kosten, ${euro(m.gespart)} Netzbezug gespart`] : []), ...(bedingt(m) ? [BEDINGT] : [])]));
+      c.append(leg, monthChart(vb, TEILE, "Hausverbrauch in kWh je Monat", monatBedingt, (m, q) =>
+        [`Hausverbrauch ${fmt(m.haus, 1)} kWh`, ...(q.key === "solar" && m.gespart != null ? [`0 € Kosten, ${euro(m.gespart)} Netzbezug gespart`] : []), ...(monatBedingt(m) ? [BEDINGT] : [])]));
       if (vb.some(m => m.bis)) zeile("* Monat noch unvollständig");
     }
 
@@ -296,7 +298,7 @@ async function startMonths() {
     const kwh = v => v == null ? "" : `${fmt(v, 1)} kWh`, eur = v => v == null ? "" : euro(v);
     $("months").append(table(["Monat", "Hausverbrauch", "Aus dem Netz", "Eigener Solarstrom", "Stromkosten", "Gespart", "PV-Ertrag", "Eingespeist", "Hinweis"],
       alle.map(m => [monatName(m.von), kwh(m.haus), kwh(m.bezug), kwh(m.solar), eur(m.kosten), eur(m.gespart), kwh(m.pv), kwh(m.einspeisung),
-        [m.bis ? `unvollständig, bis ${datum(m.bis)}` : "", m.haus != null && bedingt(m) ? BEDINGT : ""].filter(Boolean).join(", ")])));
+        [m.bis ? `unvollständig, bis ${datum(m.bis)}` : "", m.haus != null && monatBedingt(m) ? BEDINGT : ""].filter(Boolean).join(", ")])));
     $("tarif").textContent = `Stromkosten mit Grundpreis, abzüglich Einspeisevergütung. Gespart ist der eigene Solarstrom mal Arbeitspreis. Tarif: ${euro(STROMTARIF.grundpreis)} je Monat, ${fmt(STROMTARIF.arbeitspreis * 100, 2)} ct je kWh Bezug, ${fmt(STROMTARIF.einspeisung * 100, 2)} ct je kWh Einspeisung.`;
     $("monthBox").hidden = false;
   } catch (e) { const c = el("section", null, "card"); c.append(el("h2", "Strom je Monat"), el("p", e.message, "meta")); box.append(c); }
