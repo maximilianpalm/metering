@@ -50,6 +50,8 @@ th:first-child,td:first-child{text-align:left}
 <p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren für Wasser sind nicht enthalten.</p>
 <div class="prices" id="prices"></div></details>
 <details id="periodBox" hidden><summary>Verbrauch je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
+<details id="weekBox" hidden><summary>Netzbezug und Einspeisung je Woche als Tabelle</summary><div class="scroll" id="weeks"></div>
+<p class="meta"><a href="strom-wochenwerte.csv" download style="color:inherit">CSV herunterladen</a></p></details>
 <details id="monthBox" hidden><summary>Strom je Monat als Tabelle</summary><div class="scroll" id="months"></div>
 <p class="meta" id="tarif"></p>
 <p class="meta"><a href="strom-monatswerte.csv" download style="color:inherit">CSV herunterladen</a></p></details>
@@ -68,8 +70,8 @@ const monatBedingt = m => m.von < +new Date(2026, 10, 1);
 const STROMTARIF = {grundpreis: 13.90, arbeitspreis: 0.309, einspeisung: 0.0803};
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
-  {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", tarif:"arbeitspreis", grundpreis:true},
-  {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", tarif:"einspeisung", erloes:true},
+  {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", woche:true, tarif:"arbeitspreis", grundpreis:true},
+  {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", woche:true, tarif:"einspeisung", erloes:true},
   {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
   {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
   {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom", notiz:"Wahrscheinlich Bezug plus Einspeisung, noch nicht bestätigt."},
@@ -152,7 +154,7 @@ function showTip(e, lines) {
 
 // Balkenbreite = Dauer, Balkenhöhe = Tagesschnitt, Fläche = Verbrauch
 function chart(m, ps, t0, t1) {
-  const W = 440, H = 190, L = 46, R = 4, T = 8, B = 24;
+  const W = 440, H = 190, L = 46, R = 4, T = 16, B = 24;
   const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `${m.name}: ${m.einheit} pro Tag je Zeitraum`});
   const tk = ticks(Math.max(...ps.map(p => p.proTag))), top = tk[tk.length - 1];
   const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => H - B - v / top * (H - T - B);
@@ -165,16 +167,18 @@ function chart(m, ps, t0, t1) {
     const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
     const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
-    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.letzter || p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    if (p.quelle) lines.push(QUELLEN[p.quelle][1]);
     if (m.glatt) lines.push(`Geglättet, laut Anzeige ${auto(p.roh)} ${m.einheit} pro Tag`);
     if (bedingt(p)) lines.push(BEDINGT);
     bar.setAttribute("aria-label", lines.join(", "));
     for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
     for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
     s.append(bar);
+    if (p.quelle && QUELLEN[p.quelle][0]) { const t = svg("text", {x: (a + b) / 2, y: yy - 4, "text-anchor": "middle"}); t.textContent = QUELLEN[p.quelle][0]; s.append(t); }
   }
   // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
-  const ms = []; for (let d = new Date(new Date(t0).getFullYear(), new Date(t0).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
+  const ms = []; for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
   const step = Math.ceil(ms.length / 6) || 1;
   ms.forEach((d, i) => { if (i % step) return;
     const px = x(+d); s.append(svg("line", {x1: px, x2: px, y1: y(0), y2: y(0) + 4, stroke: "var(--axis)"}));
@@ -185,13 +189,32 @@ function chart(m, ps, t0, t1) {
 
 const preis = m => { if (m.tarif) return STROMTARIF[m.tarif]; if (!m.preis) return null; let v = null; try { v = zahl(localStorage.getItem("preis." + m.preis[0])); } catch {} return v > 0 ? v / m.preis[2] : null; };
 
+// Wochenwerte für das Diagramm. Kosten und Summen rechnet die Seite weiter aus den Zählerständen.
+const QUELLEN = {Anlage: ["", "Wert aus der PV-Anlage"], Ablesung: ["A", "aus Zählerablesungen"], Differenz: ["D", "aus Zählerablesungen und Anlage errechnet, ungenauer"]};
+function parseWeeks(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.replace(/;/g, "").trim()), head = lines.shift().split(";").map(s => s.trim());
+  const spalten = METERS.filter(m => m.woche).map(m => m.spalte);
+  for (const c of ["Von", "Bis", "Quelle", ...spalten]) if (!head.includes(c)) throw new Error(`Spalte „${c}“ fehlt in den Wochenwerten.`);
+  return lines.map((l, i) => {
+    const raw = l.split(";").map(v => v.trim()), get = c => raw[head.indexOf(c)];
+    const tag = c => { const d = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(get(c)); return d && new Date(+d[3], d[2] - 1, +d[1]); };
+    const von = tag("Von"), letzter = tag("Bis"), quelle = get("Quelle"), w = {};
+    for (const c of spalten) w[c] = zahl(get(c));
+    if (!von || !letzter || letzter < von || !QUELLEN[quelle] || Object.values(w).some(Number.isNaN)) throw new Error(`Zeile ${i + 2} der Wochenwerte ist nicht lesbar.`);
+    // Bis gilt einschließlich, der Balken endet deshalb am Folgetag um 0 Uhr
+    const bis = new Date(letzter.getFullYear(), letzter.getMonth(), letzter.getDate() + 1);
+    return {von: +von, bis: +bis, letzter: +letzter, tage: Math.round((bis - von) / DAY), quelle, w};
+  }).sort((a, b) => a.von - b.von);
+}
+const wochen = (m, ws) => ws.filter(x => x.w[m.spalte] != null).map(x => ({...x, menge: x.w[m.spalte], proTag: x.w[m.spalte] / x.tage}));
+
 function table(head, rows) {
   const t = el("table"), h = el("tr"); head.forEach(c => h.append(el("th", c))); t.append(h);
   for (const r of rows) { const tr = el("tr"); r.forEach(c => tr.append(el("td", c))); t.append(tr); }
   return t;
 }
 
-function cards(data, res) {
+function cards(data, res, ws) {
   const t0 = data.rows[0].t, t1 = data.rows[data.rows.length - 1].t;
   $("cards").replaceChildren(...METERS.map((m, i) => {
     const {out, bad} = res[i], c = el("section", null, "card"); c.append(el("h2", m.name));
@@ -203,7 +226,12 @@ function cards(data, res) {
     const grund = m.grundpreis ? STROMTARIF.grundpreis * 12 / 365 * (last.bis - out[0].von) / DAY : 0;
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, ${m.erloes ? "Vergütung" : "Kosten"} ${euro(sum * pr + grund)}${grund ? " mit Grundpreis" : ""}` : ""), "meta"));
     if (m.notiz) c.append(el("div", m.notiz, "meta"));
-    c.append(chart(m, out, t0, t1));
+    const wo = m.woche ? wochen(m, ws) : [];
+    if (wo.length) {
+      c.append(chart(m, wo, wo[0].von, wo[wo.length - 1].bis));
+      const q = Object.values(QUELLEN).filter(([k], i) => k && wo.some(p => p.quelle === Object.keys(QUELLEN)[i]));
+      c.append(el("div", `Balken je Woche aus der PV-Anlage${q.map(([k, t]) => `, ${k} = ${t}`).join("")}`, "meta"));
+    } else c.append(chart(m, out, t0, t1));
     for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
     return c;
   }));
@@ -309,8 +337,10 @@ async function start() {
   try {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
-    const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
-    $("status").hidden = true;
+    const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res, ws);
+    let ws = [], wochenFehler = "";
+    try { const w = await fetch("strom-wochenwerte.csv", {cache: "no-cache"}); if (w.ok) ws = parseWeeks(await w.text()); } catch (e) { wochenFehler = e.message; }
+    if (wochenFehler) $("status").textContent = wochenFehler; else $("status").hidden = true;
     draw();
     for (const m of METERS.filter(m => m.preis)) {
       const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
@@ -321,6 +351,12 @@ async function start() {
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
       [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || ""))));
+    if (ws.length) {
+      const wm = METERS.filter(m => m.woche);
+      $("weeks").append(table(["Zeitraum", ...wm.flatMap(m => [m.name, "Pro Tag"]), "Quelle", "Hinweis"], ws.map(x => [`${datum(x.von)} bis ${datum(x.letzter)}`,
+        ...wm.flatMap(m => { const v = x.w[m.spalte]; return v == null ? ["", ""] : [`${fmt(v, 1)} kWh`, `${auto(v / x.tage)} kWh`]; }), QUELLEN[x.quelle][1], bedingt(x) ? BEDINGT : ""])));
+      $("weekBox").hidden = false;
+    }
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }
 }

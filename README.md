@@ -16,6 +16,10 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 `strom-monatswerte.csv` enthält je Monat PV-Ertrag, Bezug, Einspeisung und Hausverbrauch in kWh, im gleichen CSV-Format. Eine Zeile pro Monat, zum Beispiel `2026-11`. Beim laufenden Monat steht in `Stand bis` der letzte enthaltene Tag, sonst bleibt die Spalte leer. Fehlende Werte bleiben leer. Kosten rechnet die Seite ab Oktober 2026.
 
+## Wochenwerte
+
+`strom-wochenwerte.csv` enthält Netzbezug und Einspeisung je Zeitraum, `Von` und `Bis` jeweils einschließlich. Quelle: `Anlage` = Wert aus der PV-Anlage, `Ablesung` = aus zwei Zählerständen, `Differenz` = Ablesung abzüglich der Anlagenwerte, ungenauer. Die Seite nutzt die Werte nur für die Diagramme. Summen und Kosten kommen aus `zaehlerstaende.csv`.
+
 ## Regel
 
 Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger oder Tarifnamen. Die Strompreise stehen als `STROMTARIF` in `index.html`. Preise für Öl und Wasser gibt man auf der Seite ein, sie bleiben im eigenen Browser.
