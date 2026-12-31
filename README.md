@@ -1,6 +1,6 @@
 # Zählerstände
 
-`index.html` zeigt die Verbräuche aus `zaehlerstaende.csv`.
+`index.html` zeigt die Verbräuche aus `zaehlerstaende.csv` und die Monatswerte aus `strom-monatswerte.csv`.
 
 ## CSV
 
@@ -11,6 +11,10 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 - `Öl Lieferung (Liter)` ist die Menge, die seit der vorherigen Ölablesung getankt wurde.
 - Die Tankanzeige misst ungenau. Die Seite glättet den Ölverbrauch deshalb mit einem gleitenden Mittel über etwa vier Wochen, die Summe bleibt gleich.
 - Sinkt ein Zählerstand oder steigt der Ölstand ohne Lieferung, lässt die Seite diesen Zeitraum aus und zeigt einen Hinweis.
+
+## Monatswerte
+
+`strom-monatswerte.csv` enthält je Monat PV-Ertrag, Bezug, Einspeisung und Hausverbrauch in kWh, im gleichen CSV-Format. Eine Zeile pro abgeschlossenem Monat, zum Beispiel `2026-11`.
 
 ## Regel
 

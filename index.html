@@ -6,8 +6,8 @@
 <meta name="robots" content="noindex, nofollow">
 <title>Zählerstände</title>
 <style>
-:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);--strom:#257de0;--oel:#f47230;--wasser:#00b894}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--strom:#338ced;--oel:#e76624;--wasser:#00a888}}
+:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);--strom:#257de0;--oel:#f47230;--wasser:#00b894;--pv:#f2a600;--einsp:#ee7fac;--haus:#008a17}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--strom:#338ced;--oel:#e76624;--wasser:#00a888;--pv:#d28e05;--einsp:#e24d8b;--haus:#0aac23}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:24px 16px 48px}
@@ -24,7 +24,10 @@ svg{display:block;width:100%;height:auto;margin-top:10px;overflow:visible}
 svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
 .bar:hover,.bar:focus{opacity:.75;outline:none}
 .bar:focus-visible{stroke:var(--ink);stroke-width:2}
-details{margin-top:16px}
+details,#monthCard{margin-top:16px}
+#monthCard svg{max-width:640px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px;color:var(--ink2)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
 summary{cursor:pointer;font-weight:600}
 .scroll{overflow-x:auto;margin-top:12px}
 table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
@@ -43,10 +46,13 @@ th:first-child,td:first-child{text-align:left}
 <h1>Zählerstände</h1>
 <p class="sub" id="status">Daten werden geladen …</p>
 <div class="grid" id="cards"></div>
+<section class="card" id="monthCard" hidden></section>
 <details id="priceBox" hidden><summary>Preise für die Kostenanzeige</summary>
 <p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren sind nicht enthalten.</p>
 <div class="prices" id="prices"></div></details>
 <details id="periodBox" hidden><summary>Verbrauch je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
+<details id="monthBox" hidden><summary>Strom je Monat als Tabelle</summary><div class="scroll" id="months"></div>
+<p class="meta"><a href="strom-monatswerte.csv" download style="color:inherit">CSV herunterladen</a></p></details>
 <details id="readBox" hidden><summary>Alle Ablesungen</summary><div class="scroll" id="readings"></div>
 <p class="meta"><a href="zaehlerstaende.csv" download style="color:inherit">CSV herunterladen</a></p></details>
 </main>
@@ -62,8 +68,14 @@ const METERS = [
   {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", preis:["einspeisung","Einspeisung (€ je kWh)",1], erloes:true},
   {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
   {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
-  {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom", notiz:"Was dieser Zähler misst, ist noch ungeklärt."},
+  {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom", notiz:"Wahrscheinlich Bezug plus Einspeisung, noch nicht bestätigt."},
   {spalte:"Wallbox (kWh)", name:"Wallbox", einheit:"kWh", faktor:1, farbe:"strom"},
+];
+const MONTHS = [
+  {spalte:"PV-Ertrag (kWh)", name:"PV-Ertrag", farbe:"pv"},
+  {spalte:"Strom Bezug (kWh)", name:"Bezug", farbe:"strom"},
+  {spalte:"Strom Einspeisung (kWh)", name:"Einspeisung", farbe:"einsp"},
+  {spalte:"Hausverbrauch (kWh)", name:"Hausverbrauch", farbe:"haus"},
 ];
 const DAY = 864e5, $ = id => document.getElementById(id);
 const fmt = (v, d) => v.toLocaleString("de-DE", {minimumFractionDigits:d, maximumFractionDigits:d});
@@ -194,6 +206,59 @@ function cards(data, res) {
   }));
 }
 
+function parseMonths(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.replace(/;/g, "").trim()), head = lines.shift().split(";").map(s => s.trim());
+  for (const c of ["Monat", ...MONTHS.map(m => m.spalte)]) if (!head.includes(c)) throw new Error(`Spalte „${c}“ fehlt in den Monatswerten.`);
+  return lines.map((l, i) => {
+    const raw = l.split(";").map(v => v.trim()), get = c => raw[head.indexOf(c)];
+    // Excel macht aus 2026-11 beim Speichern zum Beispiel Nov 26 oder 01.11.2026
+    const k = get("Monat"), a = /^(\d{4})-(\d{1,2})$/.exec(k), b = /^(?:\d{1,2}\.)?(\d{1,2})\.(\d{4})$/.exec(k), c = /^([A-Za-zä]{3})[a-zä]*\.?[ -](\d{2}|\d{4})$/.exec(k);
+    const mon = c && ["jan", "feb", "mär", "apr", "mai", "jun", "jul", "aug", "sep", "okt", "nov", "dez"].indexOf(c[1].toLowerCase().replace("mrz", "mär"));
+    const d = a ? new Date(+a[1], a[2] - 1, 1) : b ? new Date(+b[2], b[1] - 1, 1) : c && mon >= 0 ? new Date(+c[2] % 100 + 2000, mon, 1) : null;
+    const werte = MONTHS.map(m => zahl(get(m.spalte)));
+    if (!d || werte.some(Number.isNaN)) throw new Error(`Zeile ${i + 2} der Monatswerte ist nicht lesbar.`);
+    return {von: +d, werte};
+  }).sort((x, y) => x.von - y.von);
+}
+
+function monthChart(ms) {
+  const W = 440, H = 190, L = 46, R = 4, T = 16, B = 24, band = (W - L - R) / ms.length, bw = Math.min(24, (band - 10) / MONTHS.length);
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": "Strom in kWh je Monat"});
+  const tk = ticks(Math.max(...ms.flatMap(m => m.werte.map(v => v || 0)))), top = tk[tk.length - 1], y = v => H - B - v / top * (H - T - B);
+  for (const v of tk) { s.append(svg("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)"}));
+    const t = svg("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}); t.textContent = fmt(v, 0); s.append(t); }
+  ms.forEach((m, i) => {
+    const mitte = L + band * (i + .5), monat = new Date(m.von).toLocaleDateString("de-DE", {month: "long", year: "numeric"});
+    MONTHS.forEach((q, j) => { const v = m.werte[j]; if (v == null) return;
+      const a = mitte + (j - MONTHS.length / 2) * bw + 1, w = Math.max(1, bw - 2), yy = Math.min(y(v), y(0) - 1), h = y(0) - yy, k = Math.min(4, h, w / 2);
+      const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${q.farbe})`, "fill-opacity": bedingt(m) ? .4 : 1,
+        d: `M${a},${y(0)}V${yy + k}Q${a},${yy} ${a + k},${yy}H${a + w - k}Q${a + w},${yy} ${a + w},${yy + k}V${y(0)}Z`});
+      const lines = [`${fmt(v, 1)} kWh`, `${q.name}, ${monat}`]; if (bedingt(m)) lines.push(BEDINGT);
+      bar.setAttribute("aria-label", lines.join(", "));
+      for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
+      for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
+      s.append(bar);
+      if (ms.length <= 3) { const t = svg("text", {x: a + w / 2, y: yy - 4, "text-anchor": "middle"}); t.textContent = fmt(v, 0); s.append(t); } });
+    const t = svg("text", {x: mitte, y: H - 6, "text-anchor": "middle"}); t.textContent = new Date(m.von).toLocaleDateString("de-DE", {month: "short"}); s.append(t);
+  });
+  return s;
+}
+
+async function startMonths() {
+  const c = $("monthCard");
+  try {
+    const r = await fetch("strom-monatswerte.csv", {cache: "no-cache"}); if (!r.ok) return;
+    const alle = parseMonths(await r.text()); if (!alle.length) return;
+    const ms = alle.slice(-12), leg = el("div", null, "legend");
+    for (const q of MONTHS) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
+    c.append(el("h2", "Strom je Monat"), el("div", "in kWh" + (alle.length > 12 ? ", letzte 12 Monate" : "") + (ms.some(bedingt) ? `. Blasse Balken sind ${BEDINGT}.` : ""), "meta"), leg, monthChart(ms));
+    $("months").append(table(["Monat", ...MONTHS.map(q => q.name), "Hinweis"], alle.map(m => [new Date(m.von).toLocaleDateString("de-DE", {month: "long", year: "numeric"}),
+      ...m.werte.map(v => v == null ? "" : `${fmt(v, 1)} kWh`), bedingt(m) ? BEDINGT : ""])));
+    $("monthBox").hidden = false;
+  } catch (e) { c.append(el("h2", "Strom je Monat"), el("p", e.message, "meta")); }
+  c.hidden = false;
+}
+
 async function start() {
   try {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
@@ -214,6 +279,7 @@ async function start() {
   } catch (e) { $("status").textContent = e.message; }
 }
 start();
+startMonths();
 </script>
 </body>
 </html>
