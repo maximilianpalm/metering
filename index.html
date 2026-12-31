@@ -93,11 +93,11 @@ function parse(text) {
   for (const c of ["Datum", ...METERS.map(m => m.spalte)]) if (!head.includes(c)) throw new Error(`Spalte „${c}“ fehlt in der CSV.`);
   const rows = lines.map((l, i) => {
     const raw = {}; l.split(";").forEach((v, j) => raw[head[j]] = v.trim());
-    const d = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(raw.Datum), z = /^(\d{1,2}):(\d{2})/.exec(raw.Uhrzeit || "12:00");
+    const d = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(raw.Datum), z = /^(\d{1,2}):(\d{2})(:\d{2})?$/.exec(raw.Uhrzeit || "12:00"); // ohne Uhrzeit wird mit 12 Uhr gerechnet und das angezeigt
     if (!d || !z) throw new Error(`Datum oder Uhrzeit in Zeile ${i + 2} ist nicht lesbar.`);
-    const w = {};
+    const w = {}, zeit = `${raw.Datum}, ${raw.Uhrzeit ? raw.Uhrzeit.slice(0, 5) : "Uhrzeit fehlt"}`;
     for (const c of head.slice(1)) if (c !== "Uhrzeit") { w[c] = zahl(raw[c]); if (Number.isNaN(w[c])) throw new Error(`„${raw[c]}“ in Zeile ${i + 2}, Spalte „${c}“ ist keine Zahl.`); }
-    return {t: +new Date(+d[3], d[2] - 1, +d[1], +z[1], +z[2]), raw, w};
+    return {t: +new Date(+d[3], d[2] - 1, +d[1], +z[1], +z[2]), zeit, raw, w};
   });
   rows.sort((a, b) => a.t - b.t);
   return {head, rows};
@@ -111,10 +111,10 @@ function periods(m, rows) {
     const v = r.w[m.spalte]; if (v == null) continue;
     if (prev && r.t > prev.t) {
       const menge = m.bestand ? (prev.v - v) * m.faktor + geliefert : (v - prev.v) * m.faktor;
-      const tage = (r.t - prev.t) / DAY, p = {von: prev.t, bis: r.t, tage, menge, proTag: menge / tage};
+      const tage = (r.t - prev.t) / DAY, p = {von: prev.t, bis: r.t, vonZeit: prev.zeit, bisZeit: r.zeit, tage, menge, proTag: menge / tage};
       (menge < 0 ? bad : out).push(p);
     }
-    prev = {t: r.t, v}; geliefert = 0;
+    prev = {t: r.t, zeit: r.zeit, v}; geliefert = 0;
   }
   if (m.glatt) smooth(m, out);
   return {out, bad, stand: prev && prev.v};
@@ -161,7 +161,7 @@ function chart(m, ps, t0, t1) {
     const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
     const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
-    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${p.vonZeit} bis ${p.bisZeit}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
     if (m.glatt) lines.push(`Geglättet, laut Anzeige ${auto(p.roh)} ${m.einheit} pro Tag`);
     if (bedingt(p)) lines.push(BEDINGT);
     bar.setAttribute("aria-label", lines.join(", "));
@@ -209,7 +209,7 @@ function cards(data, res) {
     if (m.bestand) c.append(el("div", `Füllstand: ${fmt(res[i].stand, 0)} ${m.einheit} in allen Tanks`, "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr)}` : ""), "meta"));
-    for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
+    for (const p of bad) c.append(el("div", `⚠ ${p.vonZeit} bis ${p.bisZeit} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
     c.append(chart(m, out, t0, t1));
     return c;
   }));
@@ -321,8 +321,8 @@ async function start() {
       l.append(inp); if (vor) l.append(el("small", vor.text)); $("prices").append(l);
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
-      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
-    $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || ""))));
+      [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
+    $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || (c === "Uhrzeit" ? "fehlt" : "")))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }
 }
