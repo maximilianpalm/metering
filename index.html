@@ -49,7 +49,7 @@ th:first-child,td:first-child{text-align:left}
 <p class="sub" id="status">Daten werden geladen …</p>
 <div class="grid"><div class="slot" id="haus"></div><div class="slot" id="cards"></div><div class="slot" id="pv"></div></div>
 <details id="priceBox" hidden><summary>Preise für Öl und Wasser</summary>
-<p class="meta">Eigene Preise bleiben nur in diesem Browser gespeichert. Leeres Feld heißt: Vorschlag verwenden. Grundgebühren für Wasser sind nicht enthalten.</p>
+<p class="meta">Eigene Preise bleiben nur in diesem Browser gespeichert. Leeres Feld beim Heizöl heißt: Vorschlag verwenden.</p>
 <div class="prices" id="prices"></div></details>
 <details id="periodBox" hidden><summary>Öl und Wasser je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
 <details id="monthBox" hidden><summary>Strom je Monat als Tabelle</summary><div class="scroll" id="months"></div>
@@ -69,7 +69,7 @@ const ARBEITSPREIS = 0.309, GRUNDPREIS = 13.90;
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
   {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
-  {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
+  {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000], grund:["wassergrund","Wasser Grundpreis (€ je Jahr)"]},
 ];
 const MONTHS = {pv: "PV-Ertrag (kWh)", bezug: "Strom Bezug (kWh)", einspeisung: "Strom Einspeisung (kWh)", haus: "Hausverbrauch (kWh)"};
 const TEILE = [{key:"bezug", name:"aus dem Netz", farbe:"strom"}, {key:"solar", name:"eigener Solarstrom", farbe:"pv"}];
@@ -181,7 +181,9 @@ function chart(m, ps, t0, t1) {
 
 const vorschlag = {}; // je Preis: {wert, text}, eine eigene Eingabe hat Vorrang
 const gespeichert = k => { try { return localStorage.getItem("preis." + k) || ""; } catch { return ""; } };
-const preis = m => { if (!m.preis) return null; const k = m.preis[0], v = zahl(gespeichert(k)) || vorschlag[k]?.wert; return v > 0 ? v / m.preis[2] : null; };
+const wert = k => { const v = zahl(gespeichert(k)) ?? vorschlag[k]?.wert; return v > 0 ? v : 0; };
+const preis = m => wert(m.preis[0]) / m.preis[2];
+const grundpreis = (m, tage) => m.grund ? wert(m.grund[0]) * tage / 365 : 0;
 
 // Letzte Zeile der Heizölpreise als Vorschlag
 async function ladeHeizoelpreis() {
@@ -208,7 +210,7 @@ function cards(data, res) {
     c.append(el("div", `${kurz(last.von)} bis ${kurz(last.bis)}`, "meta"));
     if (m.bestand) c.append(el("div", `Füllstand: ${fmt(res[i].stand, 0)} ${m.einheit} in allen Tanks`, "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
-    c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr)}` : ""), "meta"));
+    c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr + grundpreis(m, (last.bis - out[0].von) / DAY))}` : ""), "meta"));
     for (const p of bad) c.append(el("div", `⚠ ${p.vonZeit} bis ${p.bisZeit} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
     c.append(chart(m, out, t0, t1));
     return c;
@@ -314,8 +316,8 @@ async function start() {
     await ladeHeizoelpreis();
     $("status").hidden = true;
     draw();
-    for (const m of METERS.filter(m => m.preis)) {
-      const k = m.preis[0], l = el("label", m.preis[1]), inp = el("input"), vor = vorschlag[k]; inp.inputMode = "decimal"; inp.placeholder = vor ? fmt(vor.wert, 2) : "0,00";
+    for (const [k, titel] of METERS.flatMap(m => [m.preis, m.grund].filter(Boolean))) {
+      const l = el("label", titel), inp = el("input"), vor = vorschlag[k]; inp.inputMode = "decimal"; inp.placeholder = vor ? fmt(vor.wert, 2) : "0,00";
       inp.value = gespeichert(k) || (vor ? fmt(vor.wert, 2) : "");
       inp.addEventListener("input", () => { try { inp.value.trim() ? localStorage.setItem("preis." + k, inp.value) : localStorage.removeItem("preis." + k); } catch {} draw(); });
       l.append(inp); if (vor) l.append(el("small", vor.text)); $("prices").append(l);
