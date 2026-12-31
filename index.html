@@ -11,9 +11,9 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:1080px;margin:0 auto;padding:24px 16px 48px}
-h1{font-size:26px;margin:0}
+h1{font-size:26px;margin:0 0 16px}
 h2{font-size:16px;margin:0}
-.sub{color:var(--ink2);margin:4px 0 20px}
+.sub{color:var(--ink2);margin:0 0 20px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:16px}
 .card,details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;min-width:0}
 .big{font-size:32px;font-weight:600;line-height:1.2;margin-top:6px}
@@ -310,7 +310,7 @@ async function start() {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
     const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
-    $("status").textContent = `Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.` + (res.some(x => x.out.some(bedingt)) ? ` Blasse Balken sind ${BEDINGT}.` : "");
+    $("status").hidden = true;
     draw();
     for (const m of METERS.filter(m => m.preis)) {
       const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
