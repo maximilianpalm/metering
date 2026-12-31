@@ -20,7 +20,8 @@ h2{font-size:16px;margin:0}
 .big small{font-size:16px;font-weight:400;color:var(--ink2)}
 .meta{color:var(--ink2);font-size:14px}
 .hint{font-size:14px;margin-top:8px}
-svg{display:block;width:100%;height:auto;margin-top:10px;overflow:visible}
+.card{display:flex;flex-direction:column}
+.card svg{display:block;flex:none;width:100%;height:auto;margin-top:auto;padding-top:10px;overflow:visible}
 svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
 .bar:hover,.bar:focus{opacity:.75;outline:none}
 .bar:focus-visible{stroke:var(--ink);stroke-width:2}
@@ -197,8 +198,8 @@ function cards(data, res) {
     c.append(el("div", (m.bestand ? `Verbrauch geglättet: ${auto(last.proTag)} ${m.einheit} pro Tag, ` : "") + `${kurz(last.von)} bis ${kurz(last.bis)}`, "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr)}` : ""), "meta"));
-    c.append(chart(m, out, t0, t1));
     for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
+    c.append(chart(m, out, t0, t1));
     return c;
   }));
 }
@@ -251,10 +252,10 @@ function monthChart(ms, teile, titel, blass, info) {
       for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
       s.append(bar); });
     if (ms.length <= 6) { const t = svg("text", {x: mitte, y: y(summe(m)) - 5, "text-anchor": "middle"}); t.textContent = fmt(summe(m), 0); s.append(t); }
-    // Bei vielen Monaten nur Januar und Juli beschriften, sonst jeden Monat; * = unvollständig
+    // Bei vielen Monaten nur Januar und Juli beschriften, sonst jeden Monat
     const d = new Date(m.von), mo = d.getMonth(); if (jeder > 1 && mo % 6) return;
     const t = svg("text", {x: mitte, y: H - 6, "text-anchor": "middle"});
-    t.textContent = d.toLocaleDateString("de-DE", jeder > 1 ? {month: "short", year: "2-digit"} : {month: "short"}) + (m.bis ? "*" : ""); s.append(t);
+    t.textContent = d.toLocaleDateString("de-DE", jeder > 1 ? {month: "short", year: "2-digit"} : {month: "short"}); s.append(t);
   });
   return s;
 }
@@ -265,17 +266,15 @@ async function startMonths() {
     const alle = parseMonths(await r.text()); if (!alle.length) return;
     const karte = (box, titel, z, key) => { const c = el("section", null, "card"), big = el("div", fmt(z[key], 0) + " ", "big");
       big.append(el("small", z.bis ? `kWh vom 1. bis ${kurz(z.bis)}` : `kWh im ${monatName(z.von)}`)); c.append(el("h2", titel), big); $(box).append(c); return [c, t => c.append(el("div", t, "meta"))]; };
-    const offen = ms => ms.some(m => m.bis) ? " * Monat noch unvollständig." : "";
 
     const vb = alle.filter(m => m.haus != null && m.bezug != null).slice(-12);
     if (vb.length) {
-      const z = vb[vb.length - 1], [c, zeile] = karte("haus", "Hausverbrauch Strom je Monat", z, "haus"), leg = el("div", null, "legend");
+      const z = vb[vb.length - 1], [c, zeile] = karte("haus", "Stromverbrauch", z, "haus"), leg = el("div", null, "legend");
       if (z.kosten != null) zeile(`Stromkosten: ${euro(z.kosten)} mit ${z.bis ? "anteiligem " : ""}Grundpreis, abzüglich Einspeisevergütung`);
       if (z.gespart != null) zeile(`Eigener Solarstrom: ${fmt(z.solar, 1)} kWh für 0 €, hat rechnerisch ${euro(z.gespart)} Netzbezug gespart`);
       for (const q of TEILE) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
       c.append(leg, monthChart(vb, TEILE, "Hausverbrauch in kWh je Monat", monatBedingt, (m, q) =>
         [`Hausverbrauch ${fmt(m.haus, 1)} kWh`, ...(q.key === "solar" && m.gespart != null ? [`0 € Kosten, ${euro(m.gespart)} Netzbezug gespart`] : []), ...(monatBedingt(m) ? [BEDINGT] : [])]));
-      if (vb.some(m => m.bis)) zeile("* Monat noch unvollständig");
     }
 
     const pv = alle.filter(m => m.pv != null).slice(-36), vorher = m => m.von < KOSTEN_AB;
@@ -284,8 +283,8 @@ async function startMonths() {
       if (z.einspeisung != null) zeile(`Davon eingespeist: ${fmt(z.einspeisung, 0)} kWh`);
       for (const m of alle) if (m.pv != null) jahre[new Date(m.von).getFullYear()] = (jahre[new Date(m.von).getFullYear()] || 0) + m.pv;
       zeile("Summe " + Object.entries(jahre).slice(-3).map(([j, v]) => `${j}: ${fmt(v, 0)} kWh`).join(", "));
+      if (pv.some(vorher)) zeile("Blasse Balken sind nicht in den Kosten enthalten.");
       c.append(monthChart(pv, [{key: "pv", name: "PV-Ertrag", farbe: "pv"}], "PV-Ertrag in kWh je Monat", vorher, m => vorher(m) ? ["nicht in den Kosten enthalten"] : []));
-      if (pv.some(vorher)) zeile(`Blasse Balken sind nicht in den Kosten enthalten.${offen(pv.length <= 12 ? pv : [])}`);
     }
 
     const kwh = v => v == null ? "" : `${fmt(v, 1)} kWh`, eur = v => v == null ? "" : euro(v);
