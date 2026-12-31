@@ -1,0 +1,10 @@
+# Nur CSV und Webseite gehören ins Repo: keine Tabellen, keine Fotos
+*.xls*
+*.jpg
+*.jpeg
+*.png
+*.heic
+*.HEIC
+*.JPG
+*.pdf
+.DS_Store

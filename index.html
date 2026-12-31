@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Zählerstände</title>
+<style>
+:root{color-scheme:light;--page:#f9f9f9;--card:#fff;--ink:#191919;--ink2:#666;--grid:#e7e7e7;--axis:#c2c2c2;--border:rgba(11,11,11,.1);--strom:#257de0;--oel:#f47230;--wasser:#00b894}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--page:#0b0b0b;--card:#191919;--ink:#efefef;--ink2:#9c9c9c;--grid:#303030;--axis:#474747;--border:rgba(255,255,255,.1);--strom:#338ced;--oel:#e76624;--wasser:#00a888}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:26px;margin:0}
+h2{font-size:16px;margin:0}
+.sub{color:var(--ink2);margin:4px 0 20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,440px),1fr));gap:16px}
+.card,details{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:16px;min-width:0}
+.big{font-size:32px;font-weight:600;line-height:1.2;margin-top:6px}
+.big small{font-size:16px;font-weight:400;color:var(--ink2)}
+.meta{color:var(--ink2);font-size:14px}
+.hint{font-size:14px;margin-top:8px}
+svg{display:block;width:100%;height:auto;margin-top:10px;overflow:visible}
+svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
+.bar:hover,.bar:focus{opacity:.75;outline:none}
+.bar:focus-visible{stroke:var(--ink);stroke-width:2}
+details{margin-top:16px}
+summary{cursor:pointer;font-weight:600}
+.scroll{overflow-x:auto;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 10px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap}
+th{color:var(--ink2);font-weight:500}
+th:first-child,td:first-child{text-align:left}
+.prices{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}
+.prices label{font-size:14px;color:var(--ink2)}
+.prices input{display:block;width:150px;margin-top:4px;padding:8px;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--axis);border-radius:8px}
+#tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--axis);border-radius:8px;padding:8px 10px;font-size:13px;color:var(--ink2);box-shadow:0 4px 14px rgba(0,0,0,.15);z-index:2;max-width:240px}
+#tip b{display:block;color:var(--ink);font-size:15px}
+</style>
+</head>
+<body>
+<main>
+<h1>Zählerstände</h1>
+<p class="sub" id="status">Daten werden geladen …</p>
+<div class="grid" id="cards"></div>
+<details id="priceBox" hidden><summary>Preise für die Kostenanzeige</summary>
+<p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren sind nicht enthalten.</p>
+<div class="prices" id="prices"></div></details>
+<details id="periodBox" hidden><summary>Verbrauch je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
+<details id="readBox" hidden><summary>Alle Ablesungen</summary><div class="scroll" id="readings"></div>
+<p class="meta"><a href="zaehlerstaende.csv" download style="color:inherit">CSV herunterladen</a></p></details>
+</main>
+<div id="tip" hidden></div>
+<script>
+"use strict";
+const LITER_JE_SKALENTEIL = 6;
+// faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
+const METERS = [
+  {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", preis:["strom","Strom (€ je kWh)",1]},
+  {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", preis:["einspeisung","Einspeisung (€ je kWh)",1], erloes:true},
+  {spalte:"Öl Stand (Skala)", name:"Heizöl", einheit:"Liter", faktor:LITER_JE_SKALENTEIL, farbe:"oel", bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
+  {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
+  {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom"},
+  {spalte:"Wallbox (kWh)", name:"Wallbox", einheit:"kWh", faktor:1, farbe:"strom"},
+];
+const DAY = 864e5, $ = id => document.getElementById(id);
+const fmt = (v, d) => v.toLocaleString("de-DE", {minimumFractionDigits:d, maximumFractionDigits:d});
+const auto = v => fmt(v, v === 0 || Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 1 ? 1 : Math.abs(v) >= .1 ? 2 : 3);
+const euro = v => v.toLocaleString("de-DE", {style:"currency", currency:"EUR"});
+const datum = t => new Date(t).toLocaleDateString("de-DE", {day:"2-digit", month:"2-digit", year:"numeric"});
+const kurz = t => new Date(t).toLocaleDateString("de-DE", {day:"numeric", month:"short"});
+const zahl = s => { s = (s || "").trim(); if (!s) return null;
+  const v = Number(s.includes(",") ? s.replace(/\./g, "").replace(",", ".") : s); return Number.isFinite(v) ? v : NaN; };
+
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function svg(tag, attrs) { const e = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; }
+
+function parse(text) {
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(l => l.replace(/;/g, "").trim());
+  const head = lines.shift().split(";").map(s => s.trim());
+  for (const c of ["Datum", ...METERS.map(m => m.spalte)]) if (!head.includes(c)) throw new Error(`Spalte „${c}“ fehlt in der CSV.`);
+  const rows = lines.map((l, i) => {
+    const raw = {}; l.split(";").forEach((v, j) => raw[head[j]] = v.trim());
+    const d = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(raw.Datum), z = /^(\d{1,2}):(\d{2})/.exec(raw.Uhrzeit || "12:00");
+    if (!d || !z) throw new Error(`Datum oder Uhrzeit in Zeile ${i + 2} ist nicht lesbar.`);
+    const w = {};
+    for (const c of head.slice(1)) if (c !== "Uhrzeit") { w[c] = zahl(raw[c]); if (Number.isNaN(w[c])) throw new Error(`„${raw[c]}“ in Zeile ${i + 2}, Spalte „${c}“ ist keine Zahl.`); }
+    return {t: +new Date(+d[3], d[2] - 1, +d[1], +z[1], +z[2]), raw, w};
+  });
+  rows.sort((a, b) => a.t - b.t);
+  return {head, rows};
+}
+
+// Verbrauch zwischen je zwei Ablesungen desselben Zählers
+function periods(m, rows) {
+  const out = [], bad = []; let prev = null, geliefert = 0;
+  for (const r of rows) {
+    if (m.bestand) geliefert += r.w[m.bestand] || 0;
+    const v = r.w[m.spalte]; if (v == null) continue;
+    if (prev && r.t > prev.t) {
+      const menge = m.bestand ? (prev.v - v) * m.faktor + geliefert : (v - prev.v) * m.faktor;
+      const tage = (r.t - prev.t) / DAY, p = {von: prev.t, bis: r.t, tage, menge, proTag: menge / tage};
+      (menge < 0 ? bad : out).push(p);
+    }
+    prev = {t: r.t, v}; geliefert = 0;
+  }
+  return {out, bad};
+}
+
+function ticks(max) {
+  if (!(max > 0)) return [0, 1];
+  const raw = max / 3, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(f => f * p).find(s => s >= raw);
+  const n = Math.ceil(max / step - 1e-9); return Array.from({length: n + 1}, (_, i) => i * step);
+}
+
+function showTip(e, lines) {
+  const tip = $("tip"); tip.replaceChildren(el("b", lines[0]), ...lines.slice(1).map(l => el("div", l))); tip.hidden = false;
+  const r = e.target.getBoundingClientRect(), x = e.clientX || r.left + r.width / 2, y = e.clientY || r.top;
+  tip.style.left = Math.max(8, Math.min(x + 12, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = Math.max(8, y - tip.offsetHeight - 12) + "px";
+}
+
+// Balkenbreite = Dauer, Balkenhöhe = Tagesschnitt, Fläche = Verbrauch
+function chart(m, ps, t0, t1) {
+  const W = 440, H = 190, L = 46, R = 4, T = 8, B = 24;
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `${m.name}: ${m.einheit} pro Tag je Zeitraum`});
+  const tk = ticks(Math.max(...ps.map(p => p.proTag))), top = tk[tk.length - 1];
+  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => H - B - v / top * (H - T - B);
+  const nk = Math.max(0, -Math.floor(Math.log10(tk[1]) + 1e-9));
+  for (const v of tk) {
+    s.append(svg("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)"}));
+    const t = svg("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}); t.textContent = fmt(v, nk); s.append(t);
+  }
+  for (const p of ps) {
+    const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
+    const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`,
+      d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
+    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    bar.setAttribute("aria-label", lines.join(", "));
+    for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
+    for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
+    s.append(bar);
+  }
+  // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
+  const ms = []; for (let d = new Date(new Date(t0).getFullYear(), new Date(t0).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
+  const step = Math.ceil(ms.length / 6) || 1;
+  ms.forEach((d, i) => { if (i % step) return;
+    const px = x(+d); s.append(svg("line", {x1: px, x2: px, y1: y(0), y2: y(0) + 4, stroke: "var(--axis)"}));
+    const t = svg("text", {x: Math.min(px, W - 26), y: H - 6, "text-anchor": "middle"});
+    t.textContent = d.toLocaleDateString("de-DE", ms.length > 11 ? {month: "short", year: "2-digit"} : {month: "short"}); s.append(t); });
+  return s;
+}
+
+const preis = m => { if (!m.preis) return null; let v = null; try { v = zahl(localStorage.getItem("preis." + m.preis[0])); } catch {} return v > 0 ? v / m.preis[2] : null; };
+
+function table(head, rows) {
+  const t = el("table"), h = el("tr"); head.forEach(c => h.append(el("th", c))); t.append(h);
+  for (const r of rows) { const tr = el("tr"); r.forEach(c => tr.append(el("td", c))); t.append(tr); }
+  return t;
+}
+
+function cards(data, res) {
+  const t0 = data.rows[0].t, t1 = data.rows[data.rows.length - 1].t;
+  $("cards").replaceChildren(...METERS.map((m, i) => {
+    const {out, bad} = res[i], c = el("section", null, "card"); c.append(el("h2", m.name));
+    if (!out.length) { c.append(el("p", "Noch zu wenige Ablesungen.", "meta")); return c; }
+    const last = out[out.length - 1], big = el("div", auto(last.proTag) + " ", "big"); big.append(el("small", `${m.einheit} pro Tag`)); c.append(big);
+    c.append(el("div", `${kurz(last.von)} bis ${kurz(last.bis)}` + (out.length > 1 ? `, davor ${auto(out[out.length - 2].proTag)}` : ""), "meta"));
+    const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
+    c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, ${m.erloes ? "Vergütung" : "Kosten"} ${euro(sum * pr)}` : ""), "meta"));
+    c.append(chart(m, out, t0, t1));
+    for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
+    return c;
+  }));
+}
+
+async function start() {
+  try {
+    const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
+    const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
+    const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
+    $("status").textContent = `Letzte Ablesung am ${datum(data.rows[data.rows.length - 1].t)}. Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.`;
+    draw();
+    for (const m of METERS.filter(m => m.preis)) {
+      const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
+      try { inp.value = localStorage.getItem("preis." + m.preis[0]) || ""; } catch {}
+      inp.addEventListener("input", () => { try { localStorage.setItem("preis." + m.preis[0], inp.value); } catch {} draw(); });
+      l.append(inp); $("prices").append(l);
+    }
+    $("periods").append(table(["Zähler", "Von", "Bis", "Verbrauch", "Pro Tag"], METERS.flatMap((m, i) => res[i].out.map(p =>
+      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`]))));
+    $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || ""))));
+    for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
+  } catch (e) { $("status").textContent = e.message; }
+}
+start();
+</script>
+</body>
+</html>
