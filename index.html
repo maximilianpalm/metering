@@ -53,7 +53,6 @@ th:first-child,td:first-child{text-align:left}
 <div id="tip" hidden></div>
 <script>
 "use strict";
-const LITER_JE_SKALENTEIL = 6;
 // Zeiträume, die vor diesem Tag beginnen, sind nur bedingt mit den späteren vergleichbar.
 const VERGLEICHBAR_AB = +new Date(2026, 10, 8), BEDINGT = "nur bedingt vergleichbar";
 const bedingt = p => p.von < VERGLEICHBAR_AB;
@@ -61,9 +60,9 @@ const bedingt = p => p.von < VERGLEICHBAR_AB;
 const METERS = [
   {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", preis:["strom","Strom (€ je kWh)",1]},
   {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", preis:["einspeisung","Einspeisung (€ je kWh)",1], erloes:true},
-  {spalte:"Öl Stand (Skala)", name:"Heizöl", einheit:"Liter", faktor:LITER_JE_SKALENTEIL, farbe:"oel", bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
+  {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
   {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
-  {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom"},
+  {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom", notiz:"Was dieser Zähler misst, ist noch ungeklärt."},
   {spalte:"Wallbox (kWh)", name:"Wallbox", einheit:"kWh", faktor:1, farbe:"strom"},
 ];
 const DAY = 864e5, $ = id => document.getElementById(id);
@@ -107,7 +106,21 @@ function periods(m, rows) {
     }
     prev = {t: r.t, v}; geliefert = 0;
   }
-  return {out, bad};
+  if (m.glatt) smooth(m, out);
+  return {out, bad, stand: prev && prev.v};
+}
+
+// Gleitendes Mittel über ±m.glatt Tage. Vor und nach VERGLEICHBAR_AB getrennt, Summe je Abschnitt bleibt gleich.
+function smooth(m, ps) {
+  for (const teil of [ps.filter(bedingt), ps.filter(p => !bedingt(p))]) {
+    const mittel = t => { let menge = 0, tage = 0;
+      for (const q of teil) { const d = (Math.min(q.bis, t + m.glatt * DAY) - Math.max(q.von, t - m.glatt * DAY)) / DAY; if (d > 0) { menge += q.roh * d; tage += d; } }
+      return menge / tage; };
+    for (const p of teil) p.roh = p.proTag;
+    for (const p of teil) { const n = Math.ceil(p.tage); let s = 0; for (let i = 0; i < n; i++) s += mittel(p.von + (i + .5) / n * (p.bis - p.von)); p.proTag = s / n; }
+    const ist = teil.reduce((a, p) => a + p.menge, 0), neu = teil.reduce((a, p) => a + p.proTag * p.tage, 0);
+    for (const p of teil) { if (neu > 0) p.proTag *= ist / neu; p.menge = p.proTag * p.tage; }
+  }
 }
 
 function ticks(max) {
@@ -139,6 +152,7 @@ function chart(m, ps, t0, t1) {
     const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
     const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    if (m.glatt) lines.push(`Geglättet, laut Anzeige ${auto(p.roh)} ${m.einheit} pro Tag`);
     if (bedingt(p)) lines.push(BEDINGT);
     bar.setAttribute("aria-label", lines.join(", "));
     for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
@@ -168,10 +182,12 @@ function cards(data, res) {
   $("cards").replaceChildren(...METERS.map((m, i) => {
     const {out, bad} = res[i], c = el("section", null, "card"); c.append(el("h2", m.name));
     if (!out.length) { c.append(el("p", "Noch zu wenige Ablesungen.", "meta")); return c; }
-    const last = out[out.length - 1], big = el("div", auto(last.proTag) + " ", "big"); big.append(el("small", `${m.einheit} pro Tag`)); c.append(big);
-    c.append(el("div", `${kurz(last.von)} bis ${kurz(last.bis)}` + (out.length > 1 ? `, davor ${auto(out[out.length - 2].proTag)}` : ""), "meta"));
+    const last = out[out.length - 1], big = el("div", (m.bestand ? fmt(res[i].stand, 0) : auto(last.proTag)) + " ", "big");
+    big.append(el("small", m.bestand ? `${m.einheit} in allen Tanks` : `${m.einheit} pro Tag`)); c.append(big);
+    c.append(el("div", (m.bestand ? `Verbrauch geglättet: ${auto(last.proTag)} ${m.einheit} pro Tag, ` : "") + `${kurz(last.von)} bis ${kurz(last.bis)}` + (out.length > 1 ? `, davor ${auto(out[out.length - 2].proTag)}` : ""), "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, ${m.erloes ? "Vergütung" : "Kosten"} ${euro(sum * pr)}` : ""), "meta"));
+    if (m.notiz) c.append(el("div", m.notiz, "meta"));
     c.append(chart(m, out, t0, t1));
     for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
     return c;
@@ -192,7 +208,7 @@ async function start() {
       l.append(inp); $("prices").append(l);
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
-      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, bedingt(p) ? BEDINGT : ""]))));
+      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || ""))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }
