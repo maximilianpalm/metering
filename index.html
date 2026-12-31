@@ -47,11 +47,12 @@ th:first-child,td:first-child{text-align:left}
 <p class="sub" id="status">Daten werden geladen …</p>
 <div class="grid" id="cards"></div>
 <section class="card" id="monthCard" hidden></section>
-<details id="priceBox" hidden><summary>Preise für die Kostenanzeige</summary>
-<p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren sind nicht enthalten.</p>
+<details id="priceBox" hidden><summary>Preise für Öl und Wasser</summary>
+<p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren für Wasser sind nicht enthalten.</p>
 <div class="prices" id="prices"></div></details>
 <details id="periodBox" hidden><summary>Verbrauch je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
 <details id="monthBox" hidden><summary>Strom je Monat als Tabelle</summary><div class="scroll" id="months"></div>
+<p class="meta" id="tarif"></p>
 <p class="meta"><a href="strom-monatswerte.csv" download style="color:inherit">CSV herunterladen</a></p></details>
 <details id="readBox" hidden><summary>Alle Ablesungen</summary><div class="scroll" id="readings"></div>
 <p class="meta"><a href="zaehlerstaende.csv" download style="color:inherit">CSV herunterladen</a></p></details>
@@ -62,10 +63,12 @@ th:first-child,td:first-child{text-align:left}
 // Zeiträume, die vor diesem Tag beginnen, sind nur bedingt mit den späteren vergleichbar.
 const VERGLEICHBAR_AB = +new Date(2026, 10, 8), BEDINGT = "nur bedingt vergleichbar";
 const bedingt = p => p.von < VERGLEICHBAR_AB;
+// Euro je Monat und Euro je kWh
+const STROMTARIF = {grundpreis: 13.90, arbeitspreis: 0.309, einspeisung: 0.0803};
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
-  {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", preis:["strom","Strom (€ je kWh)",1]},
-  {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", preis:["einspeisung","Einspeisung (€ je kWh)",1], erloes:true},
+  {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", tarif:"arbeitspreis", grundpreis:true},
+  {spalte:"Strom Einspeisung (kWh)", name:"Strom eingespeist", einheit:"kWh", faktor:1, farbe:"strom", tarif:"einspeisung", erloes:true},
   {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
   {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000]},
   {spalte:"Energy Meter (kWh)", name:"Energy Meter", einheit:"kWh", faktor:1, farbe:"strom", notiz:"Wahrscheinlich Bezug plus Einspeisung, noch nicht bestätigt."},
@@ -181,7 +184,7 @@ function chart(m, ps, t0, t1) {
   return s;
 }
 
-const preis = m => { if (!m.preis) return null; let v = null; try { v = zahl(localStorage.getItem("preis." + m.preis[0])); } catch {} return v > 0 ? v / m.preis[2] : null; };
+const preis = m => { if (m.tarif) return STROMTARIF[m.tarif]; if (!m.preis) return null; let v = null; try { v = zahl(localStorage.getItem("preis." + m.preis[0])); } catch {} return v > 0 ? v / m.preis[2] : null; };
 
 function table(head, rows) {
   const t = el("table"), h = el("tr"); head.forEach(c => h.append(el("th", c))); t.append(h);
@@ -198,7 +201,8 @@ function cards(data, res) {
     big.append(el("small", m.bestand ? `${m.einheit} in allen Tanks` : `${m.einheit} pro Tag`)); c.append(big);
     c.append(el("div", (m.bestand ? `Verbrauch geglättet: ${auto(last.proTag)} ${m.einheit} pro Tag, ` : "") + `${kurz(last.von)} bis ${kurz(last.bis)}` + (out.length > 1 ? `, davor ${auto(out[out.length - 2].proTag)}` : ""), "meta"));
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
-    c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, ${m.erloes ? "Vergütung" : "Kosten"} ${euro(sum * pr)}` : ""), "meta"));
+    const grund = m.grundpreis ? STROMTARIF.grundpreis * 12 / 365 * (last.bis - out[0].von) / DAY : 0;
+    c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, ${m.erloes ? "Vergütung" : "Kosten"} ${euro(sum * pr + grund)}${grund ? " mit Grundpreis" : ""}` : ""), "meta"));
     if (m.notiz) c.append(el("div", m.notiz, "meta"));
     c.append(chart(m, out, t0, t1));
     for (const p of bad) c.append(el("div", `⚠ ${datum(p.von)} bis ${datum(p.bis)} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
@@ -244,6 +248,9 @@ function monthChart(ms) {
   return s;
 }
 
+// Bezug mit Grundpreis, abzüglich Einspeisevergütung
+const monatsKosten = m => m.werte[1] == null || m.werte[2] == null ? null : STROMTARIF.grundpreis + m.werte[1] * STROMTARIF.arbeitspreis - m.werte[2] * STROMTARIF.einspeisung;
+
 async function startMonths() {
   const c = $("monthCard");
   try {
@@ -251,9 +258,13 @@ async function startMonths() {
     const alle = parseMonths(await r.text()); if (!alle.length) return;
     const ms = alle.slice(-12), leg = el("div", null, "legend");
     for (const q of MONTHS) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
-    c.append(el("h2", "Strom je Monat"), el("div", "in kWh" + (alle.length > 12 ? ", letzte 12 Monate" : "") + (ms.some(bedingt) ? `. Blasse Balken sind ${BEDINGT}.` : ""), "meta"), leg, monthChart(ms));
-    $("months").append(table(["Monat", ...MONTHS.map(q => q.name), "Hinweis"], alle.map(m => [new Date(m.von).toLocaleDateString("de-DE", {month: "long", year: "numeric"}),
-      ...m.werte.map(v => v == null ? "" : `${fmt(v, 1)} kWh`), bedingt(m) ? BEDINGT : ""])));
+    c.append(el("h2", "Strom je Monat"), el("div", "in kWh" + (alle.length > 12 ? ", letzte 12 Monate" : "") + (ms.some(bedingt) ? `. Blasse Balken sind ${BEDINGT}.` : ""), "meta"));
+    const letzter = alle[alle.length - 1], k = monatsKosten(letzter);
+    if (k != null) c.append(el("div", `Stromkosten im ${new Date(letzter.von).toLocaleDateString("de-DE", {month: "long", year: "numeric"})}: ${euro(k)} mit Grundpreis, abzüglich Einspeisevergütung`, "meta"));
+    c.append(leg, monthChart(ms));
+    $("months").append(table(["Monat", ...MONTHS.map(q => q.name), "Stromkosten", "Hinweis"], alle.map(m => [new Date(m.von).toLocaleDateString("de-DE", {month: "long", year: "numeric"}),
+      ...m.werte.map(v => v == null ? "" : `${fmt(v, 1)} kWh`), monatsKosten(m) == null ? "" : euro(monatsKosten(m)), bedingt(m) ? BEDINGT : ""])));
+    $("tarif").textContent = `Stromkosten mit Grundpreis, abzüglich Einspeisevergütung. Tarif: ${euro(STROMTARIF.grundpreis)} je Monat, ${fmt(STROMTARIF.arbeitspreis * 100, 2)} ct je kWh Bezug, ${fmt(STROMTARIF.einspeisung * 100, 2)} ct je kWh Einspeisung.`;
     $("monthBox").hidden = false;
   } catch (e) { c.append(el("h2", "Strom je Monat"), el("p", e.message, "meta")); }
   c.hidden = false;

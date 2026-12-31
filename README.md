@@ -18,4 +18,4 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 ## Regel
 
-Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger, Tarife oder Preise. Preise gibt man auf der Seite ein, sie bleiben im eigenen Browser.
+Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger oder Tarifnamen. Die Strompreise stehen als `STROMTARIF` in `index.html`. Preise für Öl und Wasser gibt man auf der Seite ein, sie bleiben im eigenen Browser.
