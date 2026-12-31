@@ -18,7 +18,7 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 ## Wochenwerte
 
-`strom-wochenwerte.csv` enthält Netzbezug und Einspeisung je Zeitraum, `Von` und `Bis` jeweils einschließlich. Quelle: `Anlage` = Wert aus der PV-Anlage, `Ablesung` = aus zwei Zählerständen, `Differenz` = Ablesung abzüglich der Anlagenwerte, ungenauer. Die Seite nutzt die Werte nur für die Diagramme. Summen und Kosten kommen aus `zaehlerstaende.csv`.
+`strom-wochenwerte.csv` enthält Netzbezug und Einspeisung je Zeitraum, `Von` und `Bis` jeweils einschließlich. Quelle: `Anlage` = Wert aus der PV-Anlage, `Ablesung` = aus zwei Zählerständen, `Differenz` = Ablesung abzüglich der Anlagenwerte, ungenauer. Die Seite zeigt diese Werte derzeit nicht.
 
 ## Regel
 
