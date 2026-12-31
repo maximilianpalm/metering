@@ -37,6 +37,7 @@ th{color:var(--ink2);font-weight:500}
 th:first-child,td:first-child{text-align:left}
 .prices{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px}
 .prices label{font-size:14px;color:var(--ink2)}
+.prices small{display:block;max-width:190px;margin-top:4px}
 .prices input{display:block;width:150px;margin-top:4px;padding:8px;font:inherit;color:var(--ink);background:var(--page);border:1px solid var(--axis);border-radius:8px}
 #tip{position:fixed;pointer-events:none;background:var(--card);border:1px solid var(--axis);border-radius:8px;padding:8px 10px;font-size:13px;color:var(--ink2);box-shadow:0 4px 14px rgba(0,0,0,.15);z-index:2;max-width:240px}
 #tip b{display:block;color:var(--ink);font-size:15px}
@@ -48,7 +49,7 @@ th:first-child,td:first-child{text-align:left}
 <p class="sub" id="status">Daten werden geladen …</p>
 <div class="grid"><div class="slot" id="haus"></div><div class="slot" id="cards"></div><div class="slot" id="pv"></div></div>
 <details id="priceBox" hidden><summary>Preise für Öl und Wasser</summary>
-<p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren für Wasser sind nicht enthalten.</p>
+<p class="meta">Eigene Preise bleiben nur in diesem Browser gespeichert. Leeres Feld heißt: Vorschlag verwenden. Grundgebühren für Wasser sind nicht enthalten.</p>
 <div class="prices" id="prices"></div></details>
 <details id="periodBox" hidden><summary>Öl und Wasser je Zeitraum als Tabelle</summary><div class="scroll" id="periods"></div></details>
 <details id="monthBox" hidden><summary>Strom je Monat als Tabelle</summary><div class="scroll" id="months"></div>
@@ -63,8 +64,8 @@ th:first-child,td:first-child{text-align:left}
 // Zeiträume, die vor diesem Tag beginnen, sind nur bedingt mit den späteren vergleichbar.
 const VERGLEICHBAR_AB = +new Date(2026, 10, 1), BEDINGT = "nur bedingt vergleichbar";
 const bedingt = p => p.von < VERGLEICHBAR_AB;
-// Euro je kWh Netzbezug
-const ARBEITSPREIS = 0.309;
+// Euro je kWh Netzbezug und Euro je Monat
+const ARBEITSPREIS = 0.309, GRUNDPREIS = 13.90;
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
   {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
@@ -178,7 +179,18 @@ function chart(m, ps, t0, t1) {
   return s;
 }
 
-const preis = m => { if (!m.preis) return null; let v = null; try { v = zahl(localStorage.getItem("preis." + m.preis[0])); } catch {} return v > 0 ? v / m.preis[2] : null; };
+const vorschlag = {}; // je Preis: {wert, text}, eine eigene Eingabe hat Vorrang
+const gespeichert = k => { try { return localStorage.getItem("preis." + k) || ""; } catch { return ""; } };
+const preis = m => { if (!m.preis) return null; const k = m.preis[0], v = zahl(gespeichert(k)) || vorschlag[k]?.wert; return v > 0 ? v / m.preis[2] : null; };
+
+// Letzte Zeile der Heizölpreise als Vorschlag
+async function ladeHeizoelpreis() {
+  try {
+    const r = await fetch("heizoelpreis.csv", {cache: "no-cache"}); if (!r.ok) return;
+    const [tag, p] = (await r.text()).trim().split(/\r?\n/).pop().split(";"), wert = zahl(p);
+    if (wert > 0) vorschlag.oel = {wert, text: `Vorschlag: bundesweiter Durchschnitt vom ${tag}`};
+  } catch {}
+}
 
 function table(head, rows) {
   const t = el("table"), h = el("tr"); head.forEach(c => h.append(el("th", c))); t.append(h);
@@ -221,7 +233,7 @@ function parseMonths(text) {
     // Alles, was nicht aus dem Netz kam, ist eigener Solarstrom, egal wann er erzeugt wurde.
     w.solar = w.haus == null || w.bezug == null ? null : Math.max(0, w.haus - w.bezug);
     w.gespart = !zaehlt || w.solar == null ? null : w.solar * ARBEITSPREIS;
-    w.kosten = !zaehlt || w.bezug == null ? null : w.bezug * ARBEITSPREIS;
+    w.kosten = !zaehlt || w.bezug == null ? null : w.bezug * ARBEITSPREIS + GRUNDPREIS * (bis ? bis.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() : 1);
     return {von: +d, bis: bis && +bis, ende: +ende, tage: ende.getDate(), ...w};
   }).sort((x, y) => x.von - y.von);
 }
@@ -289,7 +301,7 @@ async function startMonths() {
     $("months").append(table(["Monat", "Hausverbrauch", "Aus dem Netz", "Eigener Solarstrom", "Stromkosten", "Gespart", "PV-Ertrag", "Eingespeist", "Hinweis"],
       alle.map(m => [monatName(m.von), kwh(m.haus), kwh(m.bezug), kwh(m.solar), eur(m.kosten), eur(m.gespart), kwh(m.pv), kwh(m.einspeisung),
         [m.bis ? `unvollständig, bis ${datum(m.bis)}` : "", m.haus != null && bedingt(m) ? BEDINGT : ""].filter(Boolean).join(", ")])));
-    $("tarif").textContent = `Stromkosten sind Netzbezug mal Arbeitspreis, gespart ist eigener Solarstrom mal Arbeitspreis (${fmt(ARBEITSPREIS * 100, 2)} ct je kWh).`;
+    $("tarif").textContent = `Gespart ist eigener Solarstrom mal Arbeitspreis (${fmt(ARBEITSPREIS * 100, 2)} ct je kWh).`;
     $("monthBox").hidden = false;
   } catch (e) { const c = el("section", null, "card"); c.append(el("h2", "Strom je Monat"), el("p", e.message, "meta")); $("haus").append(c); }
 }
@@ -299,13 +311,14 @@ async function start() {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
     const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
+    await ladeHeizoelpreis();
     $("status").hidden = true;
     draw();
     for (const m of METERS.filter(m => m.preis)) {
-      const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
-      try { inp.value = localStorage.getItem("preis." + m.preis[0]) || ""; } catch {}
-      inp.addEventListener("input", () => { try { localStorage.setItem("preis." + m.preis[0], inp.value); } catch {} draw(); });
-      l.append(inp); $("prices").append(l);
+      const k = m.preis[0], l = el("label", m.preis[1]), inp = el("input"), vor = vorschlag[k]; inp.inputMode = "decimal"; inp.placeholder = vor ? fmt(vor.wert, 2) : "0,00";
+      inp.value = gespeichert(k) || (vor ? fmt(vor.wert, 2) : "");
+      inp.addEventListener("input", () => { try { inp.value.trim() ? localStorage.setItem("preis." + k, inp.value) : localStorage.removeItem("preis." + k); } catch {} draw(); });
+      l.append(inp); if (vor) l.append(el("small", vor.text)); $("prices").append(l);
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
       [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));

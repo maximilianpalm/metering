@@ -20,6 +20,10 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 `strom-wochenwerte.csv` enthält Netzbezug und Einspeisung je Zeitraum, `Von` und `Bis` jeweils einschließlich. Quelle: `Anlage` = Wert aus der PV-Anlage, `Ablesung` = aus zwei Zählerständen, `Differenz` = Ablesung abzüglich der Anlagenwerte, ungenauer. Die Seite zeigt diese Werte derzeit nicht.
 
+## Heizölpreis
+
+`heizoelpreis.csv` enthält je Aktualisierung einen bundesweiten Durchschnittspreis, brutto bei 3.000 Litern. Bei jeder Aktualisierung der Daten kommt unten eine Zeile dazu. Die Seite nimmt die letzte Zeile als Vorschlag.
+
 ## Regel
 
-Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger oder Tarifnamen. Der Arbeitspreis für Strom steht als `ARBEITSPREIS` in `index.html`. Preise für Öl und Wasser gibt man auf der Seite ein, sie bleiben im eigenen Browser.
+Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger oder Tarifnamen. Arbeitspreis und Grundpreis für Strom stehen in `index.html`. Preise für Öl und Wasser gibt man auf der Seite ein, sie bleiben im eigenen Browser.
