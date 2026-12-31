@@ -14,7 +14,7 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 ## Monatswerte
 
-`strom-monatswerte.csv` enthält je Monat PV-Ertrag, Bezug, Einspeisung und Hausverbrauch in kWh, im gleichen CSV-Format. Eine Zeile pro abgeschlossenem Monat, zum Beispiel `2026-11`.
+`strom-monatswerte.csv` enthält je Monat PV-Ertrag, Bezug, Einspeisung und Hausverbrauch in kWh, im gleichen CSV-Format. Eine Zeile pro Monat, zum Beispiel `2026-11`. Beim laufenden Monat steht in `Stand bis` der letzte enthaltene Tag, sonst bleibt die Spalte leer. Fehlende Werte bleiben leer. Kosten rechnet die Seite ab Oktober 2026.
 
 ## Regel
 

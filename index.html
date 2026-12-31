@@ -24,8 +24,7 @@ svg{display:block;width:100%;height:auto;margin-top:10px;overflow:visible}
 svg text{fill:var(--ink2);font-size:12px;font-variant-numeric:tabular-nums}
 .bar:hover,.bar:focus{opacity:.75;outline:none}
 .bar:focus-visible{stroke:var(--ink);stroke-width:2}
-details,#monthCard{margin-top:16px}
-#monthCard svg{max-width:640px}
+details,#monthCards{margin-top:16px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px;font-size:14px;color:var(--ink2)}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px}
 summary{cursor:pointer;font-weight:600}
@@ -46,7 +45,7 @@ th:first-child,td:first-child{text-align:left}
 <h1>Zählerstände</h1>
 <p class="sub" id="status">Daten werden geladen …</p>
 <div class="grid" id="cards"></div>
-<section class="card" id="monthCard" hidden></section>
+<div class="grid" id="monthCards" hidden></div>
 <details id="priceBox" hidden><summary>Preise für Öl und Wasser</summary>
 <p class="meta">Die Preise bleiben nur in diesem Browser gespeichert. Grundgebühren für Wasser sind nicht enthalten.</p>
 <div class="prices" id="prices"></div></details>
@@ -76,6 +75,8 @@ const METERS = [
 ];
 const MONTHS = {pv: "PV-Ertrag (kWh)", bezug: "Strom Bezug (kWh)", einspeisung: "Strom Einspeisung (kWh)", haus: "Hausverbrauch (kWh)"};
 const TEILE = [{key:"bezug", name:"aus dem Netz", farbe:"strom"}, {key:"solar", name:"eigener Solarstrom", farbe:"pv"}];
+// Ab diesem Monat gehen die Monatswerte in Kosten und Ersparnis ein.
+const KOSTEN_AB = +new Date(2026, 9, 1);
 const DAY = 864e5, $ = id => document.getElementById(id);
 const fmt = (v, d) => v.toLocaleString("de-DE", {minimumFractionDigits:d, maximumFractionDigits:d});
 const auto = v => fmt(v, v === 0 || Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 1 ? 1 : Math.abs(v) >= .1 ? 2 : 3);
@@ -217,62 +218,89 @@ function parseMonths(text) {
     const d = a ? new Date(+a[1], a[2] - 1, 1) : b ? new Date(+b[2], b[1] - 1, 1) : c && mon >= 0 ? new Date(+c[2] % 100 + 2000, mon, 1) : null;
     const w = {}; for (const k in MONTHS) w[k] = zahl(get(MONTHS[k]));
     if (!d || Object.values(w).some(Number.isNaN)) throw new Error(`Zeile ${i + 2} der Monatswerte ist nicht lesbar.`);
+    // "Stand bis" ist nur beim laufenden Monat gefüllt: letzter enthaltener Tag
+    const sb = get("Stand bis") || "", e = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(sb), bis = e && new Date(+e[3], e[2] - 1, +e[1]);
+    if (sb && !(bis && bis.getMonth() === d.getMonth() && bis.getFullYear() === d.getFullYear())) throw new Error(`„Stand bis“ in Zeile ${i + 2} der Monatswerte passt nicht.`);
+    const anteil = bis ? bis.getDate() / new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate() : 1, zaehlt = +d >= KOSTEN_AB;
     // Alles, was nicht aus dem Netz kam, ist eigener Solarstrom, egal wann er erzeugt wurde. Er kostet nichts.
     w.solar = w.haus == null || w.bezug == null ? null : Math.max(0, w.haus - w.bezug);
-    w.gespart = w.solar == null ? null : w.solar * STROMTARIF.arbeitspreis;
-    w.kosten = w.bezug == null || w.einspeisung == null ? null : STROMTARIF.grundpreis + w.bezug * STROMTARIF.arbeitspreis - w.einspeisung * STROMTARIF.einspeisung;
-    return {von: +d, ...w};
+    w.gespart = !zaehlt || w.solar == null ? null : w.solar * STROMTARIF.arbeitspreis;
+    w.kosten = !zaehlt || w.bezug == null || w.einspeisung == null ? null : STROMTARIF.grundpreis * anteil + w.bezug * STROMTARIF.arbeitspreis - w.einspeisung * STROMTARIF.einspeisung;
+    return {von: +d, bis: bis && +bis, ...w};
   }).sort((x, y) => x.von - y.von);
 }
 
 const monatName = t => new Date(t).toLocaleDateString("de-DE", {month: "long", year: "numeric"});
 
-// Ein gestapelter Balken je Monat: Netzstrom unten, eigener Solarstrom darauf
-function monthChart(ms) {
-  const W = 440, H = 190, L = 46, R = 4, T = 16, B = 24, band = (W - L - R) / ms.length, bw = Math.min(24, band - 6);
-  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": "Hausverbrauch in kWh je Monat"});
-  const summe = m => TEILE.reduce((a, q) => a + (m[q.key] || 0), 0);
+const monatStand = m => monatName(m.von) + (m.bis ? ` bis ${kurz(m.bis)}` : "");
+
+// Ein Balken je Monat, Teile von unten nach oben gestapelt. info(m, q) liefert weitere Zeilen für den Hinweis.
+function monthChart(ms, teile, titel, blass, info) {
+  const W = 440, H = 190, L = 46, R = 4, T = 16, B = 24, band = (W - L - R) / ms.length, bw = Math.min(24, band - Math.min(6, band * .3));
+  const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": titel});
+  const summe = m => teile.reduce((a, q) => a + (m[q.key] || 0), 0);
   const tk = ticks(Math.max(...ms.map(summe))), top = tk[tk.length - 1], y = v => H - B - v / top * (H - T - B);
   for (const v of tk) { s.append(svg("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)"}));
     const t = svg("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}); t.textContent = fmt(v, 0); s.append(t); }
+  const jeder = Math.ceil(ms.length / 12);
   ms.forEach((m, i) => {
-    const mitte = L + band * (i + .5), a = mitte - bw / 2, b = mitte + bw / 2, teile = TEILE.filter(q => m[q.key] > 0); let unten = 0;
-    teile.forEach((q, j) => { const v = m[q.key], y0 = y(unten) - (j ? 2 : 0), y1 = Math.min(y(unten + v), y0 - 1), k = j === teile.length - 1 ? Math.min(4, y0 - y1) : 0; unten += v;
-      const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${q.farbe})`, "fill-opacity": bedingt(m) ? .4 : 1,
+    const mitte = L + band * (i + .5), a = mitte - bw / 2, b = mitte + bw / 2, da = teile.filter(q => m[q.key] > 0); let unten = 0;
+    da.forEach((q, j) => { const v = m[q.key], y0 = y(unten) - (j ? 2 : 0), y1 = Math.min(y(unten + v), y0 - 1), k = j === da.length - 1 ? Math.min(4, y0 - y1, bw / 2) : 0; unten += v;
+      const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${q.farbe})`, "fill-opacity": blass(m) ? .4 : 1,
         d: `M${a},${y0}V${y1 + k}Q${a},${y1} ${a + k},${y1}H${b - k}Q${b},${y1} ${b},${y1 + k}V${y0}Z`});
-      const lines = [`${fmt(v, 1)} kWh ${q.name}`, monatName(m.von), `Hausverbrauch ${fmt(summe(m), 1)} kWh`];
-      if (q.key === "solar") lines.push(`0 € Kosten, ${euro(m.gespart)} Netzbezug gespart`);
-      if (bedingt(m)) lines.push(BEDINGT);
+      const lines = [`${fmt(v, 1)} kWh ${q.name}`, monatStand(m), ...info(m, q)];
+      if (m.bis) lines.push("Monat noch unvollständig");
       bar.setAttribute("aria-label", lines.join(", "));
       for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
       for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
       s.append(bar); });
     if (ms.length <= 6) { const t = svg("text", {x: mitte, y: y(summe(m)) - 5, "text-anchor": "middle"}); t.textContent = fmt(summe(m), 0); s.append(t); }
-    const t = svg("text", {x: mitte, y: H - 6, "text-anchor": "middle"}); t.textContent = new Date(m.von).toLocaleDateString("de-DE", {month: "short"}); s.append(t);
+    // Bei vielen Monaten nur Januar und Juli beschriften, sonst jeden Monat; * = unvollständig
+    const d = new Date(m.von), mo = d.getMonth(); if (jeder > 1 && mo % 6) return;
+    const t = svg("text", {x: mitte, y: H - 6, "text-anchor": "middle"});
+    t.textContent = d.toLocaleDateString("de-DE", jeder > 1 ? {month: "short", year: "2-digit"} : {month: "short"}) + (m.bis ? "*" : ""); s.append(t);
   });
   return s;
 }
 
 async function startMonths() {
-  const c = $("monthCard");
+  const box = $("monthCards");
   try {
     const r = await fetch("strom-monatswerte.csv", {cache: "no-cache"}); if (!r.ok) return;
     const alle = parseMonths(await r.text()); if (!alle.length) return;
-    const ms = alle.slice(-12), z = alle[alle.length - 1], leg = el("div", null, "legend"), zeile = t => c.append(el("div", t, "meta"));
-    for (const q of TEILE) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
-    c.append(el("h2", "Hausverbrauch Strom je Monat"));
-    if (z.haus != null) { const big = el("div", fmt(z.haus, 0) + " ", "big"); big.append(el("small", `kWh im ${monatName(z.von)}`)); c.append(big); }
-    if (z.kosten != null) zeile(`Stromkosten: ${euro(z.kosten)} mit Grundpreis, abzüglich Einspeisevergütung`);
-    if (z.solar != null) zeile(`Eigener Solarstrom: ${fmt(z.solar, 1)} kWh für 0 €, hat rechnerisch ${euro(z.gespart)} Netzbezug gespart`);
-    if (z.pv != null && z.einspeisung != null) zeile(`PV-Ertrag: ${fmt(z.pv, 0)} kWh, eingespeist: ${fmt(z.einspeisung, 0)} kWh`);
-    c.append(leg, monthChart(ms));
+    const karte = (titel, z, key) => { const c = el("section", null, "card"), big = el("div", fmt(z[key], 0) + " ", "big");
+      big.append(el("small", z.bis ? `kWh vom 1. bis ${kurz(z.bis)}` : `kWh im ${monatName(z.von)}`)); c.append(el("h2", titel), big); box.append(c); return [c, t => c.append(el("div", t, "meta"))]; };
+    const offen = ms => ms.some(m => m.bis) ? " * Monat noch unvollständig." : "";
+
+    const vb = alle.filter(m => m.haus != null && m.bezug != null).slice(-12);
+    if (vb.length) {
+      const z = vb[vb.length - 1], [c, zeile] = karte("Hausverbrauch Strom je Monat", z, "haus"), leg = el("div", null, "legend");
+      if (z.kosten != null) zeile(`Stromkosten: ${euro(z.kosten)} mit ${z.bis ? "anteiligem " : ""}Grundpreis, abzüglich Einspeisevergütung`);
+      if (z.gespart != null) zeile(`Eigener Solarstrom: ${fmt(z.solar, 1)} kWh für 0 €, hat rechnerisch ${euro(z.gespart)} Netzbezug gespart`);
+      for (const q of TEILE) { const e = el("span"), i = el("i"); i.style.background = `var(--${q.farbe})`; e.append(i, q.name); leg.append(e); }
+      c.append(leg, monthChart(vb, TEILE, "Hausverbrauch in kWh je Monat", bedingt, (m, q) =>
+        [`Hausverbrauch ${fmt(m.haus, 1)} kWh`, ...(q.key === "solar" && m.gespart != null ? [`0 € Kosten, ${euro(m.gespart)} Netzbezug gespart`] : []), ...(bedingt(m) ? [BEDINGT] : [])]));
+      if (vb.some(m => m.bis)) zeile("* Monat noch unvollständig");
+    }
+
+    const pv = alle.filter(m => m.pv != null).slice(-36), vorher = m => m.von < KOSTEN_AB;
+    if (pv.length) {
+      const z = pv[pv.length - 1], [c, zeile] = karte("PV-Ertrag je Monat", z, "pv"), jahre = {};
+      if (z.einspeisung != null) zeile(`Davon eingespeist: ${fmt(z.einspeisung, 0)} kWh`);
+      for (const m of alle) if (m.pv != null) jahre[new Date(m.von).getFullYear()] = (jahre[new Date(m.von).getFullYear()] || 0) + m.pv;
+      zeile("Summe " + Object.entries(jahre).slice(-3).map(([j, v]) => `${j}: ${fmt(v, 0)} kWh`).join(", "));
+      c.append(monthChart(pv, [{key: "pv", name: "PV-Ertrag", farbe: "pv"}], "PV-Ertrag in kWh je Monat", vorher, m => vorher(m) ? ["nicht in den Kosten enthalten"] : []));
+      if (pv.some(vorher)) zeile(`Blasse Balken sind nicht in den Kosten enthalten.${offen(pv.length <= 12 ? pv : [])}`);
+    }
+
     const kwh = v => v == null ? "" : `${fmt(v, 1)} kWh`, eur = v => v == null ? "" : euro(v);
     $("months").append(table(["Monat", "Hausverbrauch", "Aus dem Netz", "Eigener Solarstrom", "Stromkosten", "Gespart", "PV-Ertrag", "Eingespeist", "Hinweis"],
-      alle.map(m => [monatName(m.von), kwh(m.haus), kwh(m.bezug), kwh(m.solar), eur(m.kosten), eur(m.gespart), kwh(m.pv), kwh(m.einspeisung), bedingt(m) ? BEDINGT : ""])));
+      alle.map(m => [monatName(m.von), kwh(m.haus), kwh(m.bezug), kwh(m.solar), eur(m.kosten), eur(m.gespart), kwh(m.pv), kwh(m.einspeisung),
+        [m.bis ? `unvollständig, bis ${datum(m.bis)}` : "", m.haus != null && bedingt(m) ? BEDINGT : ""].filter(Boolean).join(", ")])));
     $("tarif").textContent = `Stromkosten mit Grundpreis, abzüglich Einspeisevergütung. Gespart ist der eigene Solarstrom mal Arbeitspreis. Tarif: ${euro(STROMTARIF.grundpreis)} je Monat, ${fmt(STROMTARIF.arbeitspreis * 100, 2)} ct je kWh Bezug, ${fmt(STROMTARIF.einspeisung * 100, 2)} ct je kWh Einspeisung.`;
     $("monthBox").hidden = false;
-  } catch (e) { c.append(el("h2", "Hausverbrauch Strom je Monat"), el("p", e.message, "meta")); }
-  c.hidden = false;
+  } catch (e) { const c = el("section", null, "card"); c.append(el("h2", "Strom je Monat"), el("p", e.message, "meta")); box.append(c); }
+  box.hidden = false;
 }
 
 async function start() {
@@ -280,7 +308,7 @@ async function start() {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
     const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
-    $("status").textContent = `Letzte Ablesung am ${datum(data.rows[data.rows.length - 1].t)}. Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.` + (res.some(x => x.out.some(bedingt)) ? ` Blasse Balken sind ${BEDINGT}.` : "");
+    $("status").textContent = `Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.` + (res.some(x => x.out.some(bedingt)) ? ` Blasse Balken sind ${BEDINGT}.` : "");
     draw();
     for (const m of METERS.filter(m => m.preis)) {
       const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
