@@ -54,6 +54,9 @@ th:first-child,td:first-child{text-align:left}
 <script>
 "use strict";
 const LITER_JE_SKALENTEIL = 6;
+// Zeiträume, die vor diesem Tag beginnen, sind nur bedingt mit den späteren vergleichbar.
+const VERGLEICHBAR_AB = +new Date(2026, 10, 8), BEDINGT = "nur bedingt vergleichbar";
+const bedingt = p => p.von < VERGLEICHBAR_AB;
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
   {spalte:"Strom Bezug (kWh)", name:"Strom aus dem Netz", einheit:"kWh", faktor:1, farbe:"strom", preis:["strom","Strom (€ je kWh)",1]},
@@ -133,9 +136,10 @@ function chart(m, ps, t0, t1) {
   }
   for (const p of ps) {
     const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
-    const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`,
+    const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
     const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${datum(p.von)} bis ${datum(p.bis)}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    if (bedingt(p)) lines.push(BEDINGT);
     bar.setAttribute("aria-label", lines.join(", "));
     for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
     for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
@@ -179,7 +183,7 @@ async function start() {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
     const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
-    $("status").textContent = `Letzte Ablesung am ${datum(data.rows[data.rows.length - 1].t)}. Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.`;
+    $("status").textContent = `Letzte Ablesung am ${datum(data.rows[data.rows.length - 1].t)}. Je breiter ein Balken, desto länger der Zeitraum zwischen zwei Ablesungen.` + (res.some(x => x.out.some(bedingt)) ? ` Blasse Balken sind ${BEDINGT}.` : "");
     draw();
     for (const m of METERS.filter(m => m.preis)) {
       const l = el("label", m.preis[1]), inp = el("input"); inp.inputMode = "decimal"; inp.placeholder = "0,00";
@@ -187,8 +191,8 @@ async function start() {
       inp.addEventListener("input", () => { try { localStorage.setItem("preis." + m.preis[0], inp.value); } catch {} draw(); });
       l.append(inp); $("prices").append(l);
     }
-    $("periods").append(table(["Zähler", "Von", "Bis", "Verbrauch", "Pro Tag"], METERS.flatMap((m, i) => res[i].out.map(p =>
-      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`]))));
+    $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
+      [m.name, datum(p.von), datum(p.bis), `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, bedingt(p) ? BEDINGT : ""]))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || ""))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }
