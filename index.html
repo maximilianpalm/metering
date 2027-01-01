@@ -72,6 +72,11 @@ const METERS = [
 ];
 const MONTHS = {pv: "PV-Ertrag (kWh)", bezug: "Strom Bezug (kWh)", einspeisung: "Strom Einspeisung (kWh)", haus: "Hausverbrauch (kWh)"};
 const TEILE = [{key:"bezug", name:"aus dem Netz", farbe:"strom"}, {key:"solar", name:"eigener Solarstrom", farbe:"pv"}];
+// Brennerstunden als Linien in der Heizölgrafik, Stunden pro Tag auf der linken Skala
+const BRENNER = [
+  {spalte:"Brenner Stufe 1 (h)", name:"Brenner Stufe 1", einheit:"h", faktor:1, strich:"none"},
+  {spalte:"Brenner Stufe 2 (h)", name:"Brenner Stufe 2", einheit:"h", faktor:1, strich:"4 3"},
+];
 // Ab diesem Monat gehen die Monatswerte in Kosten und Ersparnis ein.
 const KOSTEN_AB = +new Date(2026, 9, 1);
 const DAY = 864e5, $ = id => document.getElementById(id);
@@ -157,10 +162,10 @@ function showTip(e, lines) {
 }
 
 // Balkenbreite = Dauer, Balkenhöhe = Tagesschnitt, Fläche = Verbrauch
-function chart(m, ps, t0, t1) {
+function chart(m, ps, t0, t1, linien = []) {
   const warm = m.temperatur ? ps.filter(p => grad(p) != null) : [], W = 440, H = 190, L = 46, R = warm.length ? 44 : 4, T = 16, B = 24;
   const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `${m.name}: ${m.einheit} pro Tag je Zeitraum`});
-  const tk = ticks(Math.max(...ps.map(p => p.proTag))), top = tk[tk.length - 1];
+  const tk = ticks(Math.max(...ps.map(p => p.proTag), ...linien.flatMap(l => l.ps.map(p => p.proTag)))), top = tk[tk.length - 1];
   const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => H - B - v / top * (H - T - B);
   const nk = Math.max(0, -Math.floor(Math.log10(tk[1]) + 1e-9));
   let yT = null;
@@ -192,6 +197,13 @@ function chart(m, ps, t0, t1) {
   }
   if (punkte.length > 1) s.append(svg("polyline", {points: punkte.map(c => `${c.getAttribute("cx")},${c.getAttribute("cy")}`).join(" "), fill: "none", stroke: "var(--strom)", "stroke-width": 1, "stroke-linejoin": "round", "pointer-events": "none"}));
   s.append(...punkte);
+  for (const l of linien) {
+    const xy = l.ps.map(p => [(x(p.von) + x(p.bis)) / 2, y(p.proTag)]);
+    if (xy.length > 1) s.append(svg("polyline", {points: xy.map(q => q.join(",")).join(" "), fill: "none", stroke: "var(--ink)", "stroke-width": 1, "stroke-dasharray": l.b.strich, "pointer-events": "none"}));
+    l.ps.forEach((p, i) => { const c = svg("circle", {cx: xy[i][0], cy: xy[i][1], r: 3.5, fill: l.b.strich === "none" ? "var(--ink)" : "var(--ink2)", stroke: "var(--card)", "stroke-width": 1});
+      for (const ev of ["pointermove", "pointerdown"]) c.addEventListener(ev, e => showTip(e, [`${auto(p.proTag)} h pro Tag`, l.b.name, `${p.vonZeit} bis ${p.bisZeit}`]));
+      c.addEventListener("pointerleave", () => $("tip").hidden = true); s.append(c); });
+  }
   // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
   const ms = []; for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
   const step = Math.ceil(ms.length / 6) || 1;
@@ -234,15 +246,17 @@ function table(head, rows) {
   return t;
 }
 
-function legende(c, m, ps) {
-  if (!ps.some(p => grad(p) != null)) return;
+function legende(c, m, ps, linien = []) {
+  if (!linien.length && !ps.some(p => grad(p) != null)) return;
   const leg = el("div", null, "legend");
   for (const [farbe, name] of [[m.farbe, "Verbrauch"], ["strom", "Außentemperatur"]]) { const e = el("span"), i = el("i"); i.style.background = `var(--${farbe})`; if (farbe === "strom") i.style.borderRadius = "50%"; e.append(i, name); leg.append(e); }
+  for (const l of linien) { const e = el("span"), i = el("i"); i.style.cssText = `width:16px;height:0;border-radius:0;vertical-align:middle;border-top:2px ${l.b.strich === "none" ? "solid" : "dashed"} var(--ink)`; e.append(i, `${l.b.name} (h pro Tag)`); leg.append(e); }
   c.append(leg);
 }
 
 function cards(data, res) {
-  const t0 = data.rows[0].t, t1 = data.rows[data.rows.length - 1].t;
+  const linien = BRENNER.map(b => ({b, ps: periods(b, data.rows).out})).filter(l => l.ps.length);
+  const t0 = data.rows[0].t;
   $("cards").replaceChildren(...METERS.flatMap((m, i) => {
     const {out, bad} = res[i], c = el("section", null, "card"); c.append(el("h2", m.name));
     if (!out.length) { c.append(el("p", "Noch zu wenige Ablesungen.", "meta")); return c; }
@@ -253,8 +267,8 @@ function cards(data, res) {
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr + grundpreis(m, (last.bis - out[0].von) / DAY))}` : ""), "meta"));
     for (const p of bad) c.append(el("div", `⚠ ${p.vonZeit} bis ${p.bisZeit} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
-    if (m.temperatur) legende(c, m, out);
-    c.append(chart(m, out, t0, t1));
+    if (m.temperatur) legende(c, m, out, linien);
+    c.append(chart(m, out, t0, Math.max(last.bis, ...(m.temperatur ? linien.flatMap(l => l.ps.map(p => p.bis)) : [])), m.temperatur ? linien : []));
     if (!m.temperatur) return c;
     const mo = monate(out); if (!mo.length) return c;
     const z = mo[mo.length - 1], c2 = el("section", null, "card"), b2 = el("div", auto(z.proTag) + " ", "big"); b2.append(el("small", `${m.einheit} pro Tag`));
@@ -371,7 +385,7 @@ async function start() {
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
       [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", m.temperatur && grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]).concat(!m.temperatur || !res[i].out.length ? [] : monate(res[i].out).map(p =>
-      [`${m.name} je Monat`, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")])))));
+      [`${m.name} je Monat`, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))).concat(BRENNER.flatMap(b => periods(b, data.rows).out.map(p => [b.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} h`, `${auto(p.proTag)} h`, ""])))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || (c === "Uhrzeit" ? "fehlt" : "")))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }

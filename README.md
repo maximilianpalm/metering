@@ -9,6 +9,7 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 - Eine Zeile pro Ablesung. Nicht abgelesene Zähler bleiben leer.
 - Datum `TT.MM.JJJJ` und Uhrzeit `HH:MM` auf die Minute genau, deutsche Ortszeit. Ist die Uhrzeit unbekannt, bleibt sie leer und nicht geschätzt. Die Seite zeigt dann „Uhrzeit fehlt“ und rechnet mit 12 Uhr.
 - `Öl Gesamtstand (Liter)` ist der Inhalt aller Tanks zusammen: Ablesung an einem Tank mal 6.
+- `Brenner Stufe 1 (h)` und `Brenner Stufe 2 (h)` sind die Gesamtstunden laut Anzeige der Heizung. Die Seite zeigt daraus Stunden pro Tag.
 - `Öl Lieferung (Liter)` ist die Menge, die seit der vorherigen Ölablesung getankt wurde.
 - Die Tankanzeige misst ungenau. Die Seite glättet den Ölverbrauch deshalb mit einem gleitenden Mittel über etwa vier Wochen, die Summe bleibt gleich.
 - Sinkt ein Zählerstand oder steigt der Ölstand ohne Lieferung, lässt die Seite diesen Zeitraum aus und zeigt einen Hinweis.
