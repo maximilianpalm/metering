@@ -25,6 +25,10 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 `heizoelpreis.csv` enthält je Aktualisierung einen bundesweiten Durchschnittspreis, brutto bei 3.000 Litern. Bei jeder Aktualisierung der Daten kommt unten eine Zeile dazu. Die Seite nimmt die letzte Zeile als Vorschlag.
 
+## Außentemperatur
+
+`aussentemperatur.csv` enthält die mittlere Außentemperatur je Zeitraum zwischen zwei Ölablesungen, auf ganze Grad gerundet. `Von` und `Bis` müssen genau zu den Ablesungen passen. Keine Tageswerte, keine Angaben zu Ort oder Messstation.
+
 ## Regel
 
 Keine persönlichen Daten: keine Namen, Adressen, Zählernummern, Fotos, Versorger oder Tarifnamen. Arbeitspreis und Grundpreis für Strom stehen in `index.html`. Preise für Öl und Wasser gibt man auf der Seite ein, sie bleiben im eigenen Browser.
