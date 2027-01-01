@@ -67,7 +67,7 @@ const bedingt = p => p.von < VERGLEICHBAR_AB;
 const ARBEITSPREIS = 0.309, GRUNDPREIS = 13.90;
 // faktor rechnet die Einheit des Zählers in die angezeigte Einheit um.
 const METERS = [
-  {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
+  {spalte:"Öl Gesamtstand (Liter)", name:"Heizöl", einheit:"Liter", faktor:1, farbe:"oel", glatt:14, temperatur:true, bestand:"Öl Lieferung (Liter)", preis:["oel","Heizöl (€ je Liter)",1]},
   {spalte:"Wasser (m³)", name:"Wasser", einheit:"Liter", faktor:1000, farbe:"wasser", preis:["wasser","Wasser (€ je m³)",1000], grund:["wassergrund","Wasser Grundpreis (€ je Jahr)"]},
 ];
 const MONTHS = {pv: "PV-Ertrag (kWh)", bezug: "Strom Bezug (kWh)", einspeisung: "Strom Einspeisung (kWh)", haus: "Hausverbrauch (kWh)"};
@@ -147,27 +147,39 @@ function showTip(e, lines) {
 
 // Balkenbreite = Dauer, Balkenhöhe = Tagesschnitt, Fläche = Verbrauch
 function chart(m, ps, t0, t1) {
-  const W = 440, H = 190, L = 46, R = 4, T = 16, B = 24;
+  const warm = m.temperatur ? ps.filter(p => grad(p) != null) : [], W = 440, H = 190, L = 46, R = warm.length ? 44 : 4, T = 16, B = 24;
   const s = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "group", "aria-label": `${m.name}: ${m.einheit} pro Tag je Zeitraum`});
   const tk = ticks(Math.max(...ps.map(p => p.proTag))), top = tk[tk.length - 1];
   const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => H - B - v / top * (H - T - B);
   const nk = Math.max(0, -Math.floor(Math.log10(tk[1]) + 1e-9));
+  let yT = null;
+  if (warm.length) { // rechte Achse in °C auf denselben Gitterlinien
+    const w = warm.map(grad), n = tk.length - 1, unten = s => Math.floor(Math.min(0, ...w) / s) * s, step = [1, 2, 5, 10, 20, 50].find(s => unten(s) + n * s >= Math.max(0, ...w)), lo = unten(step);
+    yT = v => H - B - (v - lo) / (n * step) * (H - T - B);
+    tk.forEach((_, i) => { const t = svg("text", {x: W - R + 6, y: y(tk[i]) + 4}); t.textContent = `${fmt(lo + i * step, 0)} °C`; s.append(t); });
+  }
   for (const v of tk) {
     s.append(svg("line", {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: v ? "var(--grid)" : "var(--axis)"}));
     const t = svg("text", {x: L - 6, y: y(v) + 4, "text-anchor": "end"}); t.textContent = fmt(v, nk); s.append(t);
   }
+  const punkte = [];
   for (const p of ps) {
     const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
     const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
     const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${p.vonZeit} bis ${p.bisZeit}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
     if (m.glatt) lines.push(`Geglättet, laut Anzeige ${auto(p.roh)} ${m.einheit} pro Tag`);
+    if (yT && grad(p) != null) lines.push(`Außentemperatur ${fmt(grad(p), 0)} °C im Mittel`);
     if (bedingt(p)) lines.push(BEDINGT);
     bar.setAttribute("aria-label", lines.join(", "));
     for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
     for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
     s.append(bar);
+    if (yT && grad(p) != null) { const c = svg("circle", {cx: (x(p.von) + x(p.bis)) / 2, cy: yT(grad(p)), r: 5, fill: "var(--strom)", stroke: "var(--card)", "stroke-width": 2});
+      for (const ev of ["pointermove", "pointerdown"]) c.addEventListener(ev, e => showTip(e, lines));
+      c.addEventListener("pointerleave", () => $("tip").hidden = true); punkte.push(c); }
   }
+  s.append(...punkte);
   // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
   const ms = []; for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
   const step = Math.ceil(ms.length / 6) || 1;
@@ -183,6 +195,16 @@ const gespeichert = k => { try { return localStorage.getItem("preis." + k) || ""
 const wert = k => { const v = zahl(gespeichert(k)) ?? vorschlag[k]?.wert; return v > 0 ? v : 0; };
 const preis = m => wert(m.preis[0]) / m.preis[2];
 const grundpreis = (m, tage) => m.grund ? wert(m.grund[0]) * tage / 365 : 0;
+
+// Mittlere Außentemperatur je Ölzeitraum, Schlüssel "Von|Bis" wie in der Datei
+const temperatur = {};
+async function ladeTemperatur() {
+  try {
+    const r = await fetch("aussentemperatur.csv", {cache: "no-cache"}); if (!r.ok) return;
+    for (const l of (await r.text()).trim().split(/\r?\n/).slice(1)) { const [von, bis, t] = l.split(";"), v = zahl(t); if (Number.isFinite(v)) temperatur[`${von}|${bis}`] = v; }
+  } catch {}
+}
+const grad = p => temperatur[`${p.vonZeit.replace(",", "")}|${p.bisZeit.replace(",", "")}`];
 
 // Letzte Zeile der Heizölpreise als Vorschlag
 async function ladeHeizoelpreis() {
@@ -211,6 +233,9 @@ function cards(data, res) {
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr + grundpreis(m, (last.bis - out[0].von) / DAY))}` : ""), "meta"));
     for (const p of bad) c.append(el("div", `⚠ ${p.vonZeit} bis ${p.bisZeit} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
+    if (m.temperatur && out.some(p => grad(p) != null)) { const leg = el("div", null, "legend");
+      for (const [farbe, name] of [[m.farbe, "Verbrauch"], ["strom", "Außentemperatur"]]) { const e = el("span"), i = el("i"); i.style.background = `var(--${farbe})`; if (farbe === "strom") i.style.borderRadius = "50%"; e.append(i, name); leg.append(e); }
+      c.append(leg); }
     c.append(chart(m, out, t0, t1));
     return c;
   }));
@@ -312,7 +337,7 @@ async function start() {
     const r = await fetch("zaehlerstaende.csv", {cache: "no-cache"}); if (!r.ok) throw new Error("Die CSV konnte nicht geladen werden.");
     const data = parse(await r.text()); if (!data.rows.length) throw new Error("Die CSV enthält noch keine Ablesungen.");
     const res = METERS.map(m => periods(m, data.rows)), draw = () => cards(data, res);
-    await ladeHeizoelpreis();
+    await Promise.all([ladeHeizoelpreis(), ladeTemperatur()]);
     $("status").hidden = true;
     draw();
     for (const [k, titel] of METERS.flatMap(m => [m.preis, m.grund].filter(Boolean))) {
@@ -322,7 +347,7 @@ async function start() {
       l.append(inp); if (vor) l.append(el("small", vor.text)); $("prices").append(l);
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
-      [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
+      [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", m.temperatur && grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || (c === "Uhrzeit" ? "fehlt" : "")))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }
