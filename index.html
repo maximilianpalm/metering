@@ -175,10 +175,11 @@ function chart(m, ps, t0, t1) {
     for (const ev of ["pointermove", "pointerdown", "focus"]) bar.addEventListener(ev, e => showTip(e, lines));
     for (const ev of ["pointerleave", "blur"]) bar.addEventListener(ev, () => $("tip").hidden = true);
     s.append(bar);
-    if (yT && grad(p) != null) { const c = svg("circle", {cx: (x(p.von) + x(p.bis)) / 2, cy: yT(grad(p)), r: 5, fill: "var(--strom)", stroke: "var(--card)", "stroke-width": 2});
+    if (yT && grad(p) != null) { const c = svg("circle", {cx: (x(p.von) + x(p.bis)) / 2, cy: yT(grad(p)), r: 3.5, fill: "var(--strom)", stroke: "var(--card)", "stroke-width": 1});
       for (const ev of ["pointermove", "pointerdown"]) c.addEventListener(ev, e => showTip(e, lines));
       c.addEventListener("pointerleave", () => $("tip").hidden = true); punkte.push(c); }
   }
+  if (punkte.length > 1) s.append(svg("polyline", {points: punkte.map(c => `${c.getAttribute("cx")},${c.getAttribute("cy")}`).join(" "), fill: "none", stroke: "var(--strom)", "stroke-width": 1, "stroke-linejoin": "round", "pointer-events": "none"}));
   s.append(...punkte);
   // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
   const ms = []; for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
