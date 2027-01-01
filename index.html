@@ -132,6 +132,17 @@ function smooth(m, ps) {
   }
 }
 
+// Verbrauch laut Anzeige ohne Glättung auf Kalendermonate verteilt. Der letzte Monat endet mit der letzten Ablesung und zählt ab 7 Tagen.
+function monate(ps) {
+  const out = [], t0 = ps[0].von, t1 = ps[ps.length - 1].bis, f = t => datum(t) + ", " + new Date(t).toLocaleTimeString("de-DE", {hour: "2-digit", minute: "2-digit"});
+  for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d < t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) {
+    const von = +d, ende = +new Date(d.getFullYear(), d.getMonth() + 1, 1), bis = Math.min(ende, t1), tage = (bis - von) / DAY; let menge = 0, da = 0;
+    for (const p of ps) { const x = (Math.min(p.bis, bis) - Math.max(p.von, von)) / DAY; if (x > 0) { menge += (p.roh ?? p.proTag) * x; da += x; } }
+    if (tage >= 7 && da > tage * .99) out.push({von, bis, letzter: bis - 1, tage, menge, proTag: menge / tage, titel: monatName(von) + (ende - bis > DAY ? ` bis ${kurz(bis)}` : ""), vonZeit: f(von), bisZeit: f(bis)});
+  }
+  return out;
+}
+
 function ticks(max) {
   if (!(max > 0)) return [0, 1];
   const raw = max / 3, p = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 5, 10].map(f => f * p).find(s => s >= raw);
@@ -167,7 +178,7 @@ function chart(m, ps, t0, t1) {
     const a = x(p.von) + 1, b = Math.max(a + 1, x(p.bis) - 1), yy = Math.min(y(p.proTag), y(0) - 1), h = y(0) - yy, r = Math.min(4, h, (b - a) / 2);
     const bar = svg("path", {class: "bar", tabindex: 0, role: "img", fill: `var(--${m.farbe})`, "fill-opacity": bedingt(p) ? .4 : 1,
       d: `M${a},${y(0)}V${yy + r}Q${a},${yy} ${a + r},${yy}H${b - r}Q${b},${yy} ${b},${yy + r}V${y(0)}Z`});
-    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, `${p.vonZeit} bis ${p.bisZeit}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
+    const lines = [`${auto(p.proTag)} ${m.einheit} pro Tag`, p.titel || `${p.vonZeit} bis ${p.bisZeit}`, `Zusammen ${auto(p.menge)} ${m.einheit}`];
     if (m.glatt) lines.push(`Geglättet, laut Anzeige ${auto(p.roh)} ${m.einheit} pro Tag`);
     if (yT && grad(p) != null) lines.push(`Außentemperatur ${fmt(grad(p), 0)} °C im Mittel`);
     if (bedingt(p)) lines.push(BEDINGT);
@@ -184,8 +195,9 @@ function chart(m, ps, t0, t1) {
   // Monatsanfänge als Zeitachse, höchstens etwa sechs Beschriftungen
   const ms = []; for (let d = new Date(new Date(t0 - 1).getFullYear(), new Date(t0 - 1).getMonth() + 1, 1); +d <= t1; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) ms.push(d);
   const step = Math.ceil(ms.length / 6) || 1;
+  const mitte = ps[0].titel ? 1 : 0; // Monatsbalken mittig beschriften
   ms.forEach((d, i) => { if (i % step) return;
-    const px = x(+d); s.append(svg("line", {x1: px, x2: px, y1: y(0), y2: y(0) + 4, stroke: "var(--axis)"}));
+    const px = mitte ? (x(+d) + x(Math.min(t1, +new Date(d.getFullYear(), d.getMonth() + 1, 1)))) / 2 : x(+d); s.append(svg("line", {x1: px, x2: px, y1: y(0), y2: y(0) + 4, stroke: "var(--axis)"}));
     const t = svg("text", {x: Math.min(px, W - 26), y: H - 6, "text-anchor": "middle"});
     t.textContent = d.toLocaleDateString("de-DE", ms.length > 11 ? {month: "short", year: "2-digit"} : {month: "short"}); s.append(t); });
   return s;
@@ -222,9 +234,16 @@ function table(head, rows) {
   return t;
 }
 
+function legende(c, m, ps) {
+  if (!ps.some(p => grad(p) != null)) return;
+  const leg = el("div", null, "legend");
+  for (const [farbe, name] of [[m.farbe, "Verbrauch"], ["strom", "Außentemperatur"]]) { const e = el("span"), i = el("i"); i.style.background = `var(--${farbe})`; if (farbe === "strom") i.style.borderRadius = "50%"; e.append(i, name); leg.append(e); }
+  c.append(leg);
+}
+
 function cards(data, res) {
   const t0 = data.rows[0].t, t1 = data.rows[data.rows.length - 1].t;
-  $("cards").replaceChildren(...METERS.map((m, i) => {
+  $("cards").replaceChildren(...METERS.flatMap((m, i) => {
     const {out, bad} = res[i], c = el("section", null, "card"); c.append(el("h2", m.name));
     if (!out.length) { c.append(el("p", "Noch zu wenige Ablesungen.", "meta")); return c; }
     const last = out[out.length - 1], big = el("div", auto(last.proTag) + " ", "big");
@@ -234,11 +253,14 @@ function cards(data, res) {
     const sum = out.reduce((a, p) => a + p.menge, 0), pr = preis(m);
     c.append(el("div", `Seit ${datum(out[0].von)}: ${auto(sum)} ${m.einheit}` + (pr ? `, Kosten ${euro(sum * pr + grundpreis(m, (last.bis - out[0].von) / DAY))}` : ""), "meta"));
     for (const p of bad) c.append(el("div", `⚠ ${p.vonZeit} bis ${p.bisZeit} ausgelassen: Der Stand passt nicht zur vorherigen Ablesung.`, "hint"));
-    if (m.temperatur && out.some(p => grad(p) != null)) { const leg = el("div", null, "legend");
-      for (const [farbe, name] of [[m.farbe, "Verbrauch"], ["strom", "Außentemperatur"]]) { const e = el("span"), i = el("i"); i.style.background = `var(--${farbe})`; if (farbe === "strom") i.style.borderRadius = "50%"; e.append(i, name); leg.append(e); }
-      c.append(leg); }
+    if (m.temperatur) legende(c, m, out);
     c.append(chart(m, out, t0, t1));
-    return c;
+    if (!m.temperatur) return c;
+    const mo = monate(out); if (!mo.length) return c;
+    const z = mo[mo.length - 1], c2 = el("section", null, "card"), b2 = el("div", auto(z.proTag) + " ", "big"); b2.append(el("small", `${m.einheit} pro Tag`));
+    c2.append(el("h2", `${m.name} je Monat`), b2, el("div", `${kurz(z.von)} bis ${kurz(z.letzter)}`, "meta"), el("div", `Zusammen ${auto(z.menge)} ${m.einheit}` + (pr ? `, Kosten ${euro(z.menge * pr)}` : ""), "meta"));
+    legende(c2, m, mo); c2.append(chart({...m, glatt: 0}, mo, mo[0].von, z.bis));
+    return [c, c2];
   }));
 }
 
@@ -348,7 +370,8 @@ async function start() {
       l.append(inp); if (vor) l.append(el("small", vor.text)); $("prices").append(l);
     }
     $("periods").append(table(["Zähler", "Von", "Bis", "Menge", "Pro Tag", "Hinweis"], METERS.flatMap((m, i) => res[i].out.map(p =>
-      [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", m.temperatur && grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]))));
+      [m.name, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [m.glatt ? `geglättet, laut Anzeige ${auto(p.roh)} pro Tag` : "", m.temperatur && grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")]).concat(!m.temperatur || !res[i].out.length ? [] : monate(res[i].out).map(p =>
+      [`${m.name} je Monat`, p.vonZeit, p.bisZeit, `${auto(p.menge)} ${m.einheit}`, `${auto(p.proTag)} ${m.einheit}`, [grad(p) != null ? `außen ${fmt(grad(p), 0)} °C` : "", bedingt(p) ? BEDINGT : ""].filter(Boolean).join(", ")])))));
     $("readings").append(table(data.head, data.rows.map(r => data.head.map(c => r.raw[c] || (c === "Uhrzeit" ? "fehlt" : "")))));
     for (const id of ["priceBox", "periodBox", "readBox"]) $(id).hidden = false;
   } catch (e) { $("status").textContent = e.message; }

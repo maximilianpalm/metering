@@ -27,7 +27,7 @@ Semikolon als Trennzeichen, Dezimalkomma, UTF-8 mit BOM. Die Datei öffnet sich 
 
 ## Außentemperatur
 
-`aussentemperatur.csv` enthält die mittlere Außentemperatur je Zeitraum zwischen zwei Ölablesungen, auf ganze Grad gerundet. `Von` und `Bis` müssen genau zu den Ablesungen passen. Keine Tageswerte, keine Angaben zu Ort oder Messstation.
+`aussentemperatur.csv` enthält die mittlere Außentemperatur je Zeitraum zwischen zwei Ölablesungen und je Kalendermonat, auf ganze Grad gerundet. `Von` und `Bis` müssen genau zu den Ablesungen und Monatsgrenzen passen. Keine Tageswerte, keine Angaben zu Ort oder Messstation.
 
 ## Regel
 
